@@ -1,0 +1,44 @@
+TYPEMAP
+struct ly_ctx *         T_PTR_CTX
+struct lys_module *     T_PTR_MOD
+const struct lys_module * T_PTR_MOD
+struct lyd_node *       T_PTR_DATA
+const struct lyd_node * T_PTR_DATA
+
+INPUT
+T_PTR_CTX
+    if (SvROK($arg) && SvOBJECT(SvRV($arg))) {
+        $var = INT2PTR($type, SvIV(SvRV($arg)));
+    } else if (!SvOK($arg)) {
+        $var = NULL;
+    } else {
+        Perl_croak(aTHX_ \"$var is not a YANG::XS::Context\");
+    }
+
+T_PTR_MOD
+    if (SvROK($arg) && SvOBJECT(SvRV($arg))) {
+        $var = INT2PTR($type, SvIV(SvRV($arg)));
+    } else if (!SvOK($arg)) {
+        $var = NULL;
+    } else {
+        Perl_croak(aTHX_ \"$var is not a YANG::XS::Module\");
+    }
+
+T_PTR_DATA
+    if (SvROK($arg) && SvOBJECT(SvRV($arg))) {
+        $var = INT2PTR($type, SvIV(SvRV($arg)));
+    } else if (!SvOK($arg)) {
+        $var = NULL;
+    } else {
+        Perl_croak(aTHX_ \"$var is not a YANG::XS::Data\");
+    }
+
+OUTPUT
+T_PTR_CTX
+    sv_setref_pv($arg, \"YANG::XS::Context\", (void*)$var);
+
+T_PTR_MOD
+    sv_setref_pv($arg, \"YANG::XS::Module\", (void*)$var);
+
+T_PTR_DATA
+    sv_setref_pv($arg, \"YANG::XS::Data\", (void*)$var);

@@ -1,0 +1,56 @@
+module example {
+    yang-version 1.1;
+    namespace "urn:example:yang-xs-test";
+    prefix ex;
+
+    organization "YANG::XS test";
+    contact "cdaniel@example";
+    description "Small module used by the YANG::XS test suite.";
+
+    revision 2026-04-19 {
+        description "Initial revision.";
+    }
+
+    container top {
+        description "Root container for the test fixtures.";
+
+        leaf name {
+            type string;
+            description "An arbitrary name.";
+        }
+
+        leaf count {
+            type int32;
+        }
+
+        leaf big {
+            type int64;
+            description "Exercises the Math::BigInt coercion path.";
+        }
+
+        leaf ratio {
+            type decimal64 {
+                fraction-digits 2;
+            }
+        }
+
+        leaf enabled {
+            type boolean;
+        }
+
+        leaf present {
+            type empty;
+            description "An empty-typed leaf.";
+        }
+
+        leaf-list tags {
+            type string;
+        }
+
+        list item {
+            key "id";
+            leaf id   { type uint32; }
+            leaf note { type string; }
+        }
+    }
+}

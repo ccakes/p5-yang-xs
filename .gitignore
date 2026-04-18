@@ -1,0 +1,37 @@
+# Build artefacts from ExtUtils::MakeMaker
+/Makefile
+/Makefile.old
+/MYMETA.json
+/MYMETA.yml
+/pm_to_blib
+/blib/
+/_build/
+/Build
+/Build.bat
+
+# Generated from XS.xs at build time
+/XS.c
+/XS.o
+/XS.bs
+/*.o
+/*.obj
+
+# Perl module distribution tarballs
+/YANG-XS-*.tar.gz
+/YANG-XS-*.zip
+
+# Test coverage
+/cover_db/
+nytprof.out
+nytprof/
+
+# Editor / OS cruft
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Local overrides not meant to be shared
+/.prove
+/local/
+/docs/INITIAL-SPEC.md
