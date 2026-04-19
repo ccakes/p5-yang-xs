@@ -154,14 +154,7 @@ sub diff {
     return YANG::XS::Data::_diff($self, $other);
 }
 
-sub remove {
-    my ($self) = @_;
-    # Not yet implemented as a detach-and-keep; caller should rebuild tree instead.
-    die YANG::XS::Error->new(
-        code    => YANG::XS::LY_EINVAL(),
-        message => "YANG::XS::Data::remove is not yet implemented; rebuild the tree instead",
-    );
-}
+sub remove { YANG::XS::Data::_remove($_[0]); return }
 
 # ---------------- Internals ----------------
 
@@ -431,11 +424,13 @@ Returns all siblings in document order (including C<$data> itself).
 
 Returns the next sibling, or C<undef> at end of chain.
 
-When the parent tree was parsed with C<LYD_PARSE_SUBTREE>, libyang returns
-only the first subtree and signals that more siblings follow in the input.
-YANG::XS currently does not implement lazy continuation parsing — subtree
-mode is accepted but subsequent siblings are parsed eagerly as part of the
-returned tree.
+When the parent tree was parsed with C<LYD_PARSE_SUBTREE>, calling
+C<next_sibling> on the root I<lazily parses> the next sibling subtree from
+the same input source, returning a fresh C<YANG::XS::Data> root or
+C<undef> when the input is exhausted. The cursor moves with each call —
+the previous root keeps its already-parsed tree alive but no longer
+extends the iteration. Outside subtree mode, C<next_sibling> simply walks
+the in-memory chain.
 
 =head2 find_path
 
@@ -490,6 +485,20 @@ Returns C<$data> for chaining.
 Wraps C<lyd_diff_siblings>. Returns a new L<YANG::XS::Data> whose nodes
 carry C<yang:operation> metadata describing the changes (create, delete,
 replace). Returns C<undef> if the trees are identical.
+
+=head2 remove
+
+    $node->remove;
+
+Detaches C<$node> from its parent chain and frees the subtree (wraps
+C<lyd_free_tree>). Every other live wrapper that pointed into the freed
+subtree is invalidated — calling any read/write method on those handles
+afterwards throws C<"node has been removed">. Sibling and parent handles
+that point I<outside> the removed subtree continue to work.
+
+Calling C<remove> on a root wrapper that has top-level siblings throws,
+since freeing just the head would leave the surviving siblings unowned.
+To free a whole tree, drop the root wrapper.
 
 =head1 MISCELLANEOUS
 

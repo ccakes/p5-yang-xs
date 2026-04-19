@@ -133,14 +133,4 @@ EOF
     is $notes{2}, 'from-b', "merged entry present";
 }
 
-# ---- remove() throws (declared but not implemented) ----
-{
-    my $d = YANG::XS::Data->from_xml($ctx,
-        '<top xmlns="urn:example:yang-xs-test"><name>x</name></top>');
-    my $err;
-    eval { $d->remove } or $err = $@;
-    isa_ok $err, ['YANG::XS::Error'], "remove() throws YANG::XS::Error";
-    like $err->message, qr/not yet implemented/, "message says unimplemented";
-}
-
 done_testing;

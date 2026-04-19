@@ -1,0 +1,18 @@
+module subtree-iter {
+    yang-version 1.1;
+    namespace "urn:example:yang-xs-subtree-iter";
+    prefix si;
+
+    description "Multi-rooted module for exercising LYD_PARSE_SUBTREE
+                 lazy iteration in YANG::XS.";
+
+    revision 2026-04-19 {
+        description "Initial revision.";
+    }
+
+    list entry {
+        key "id";
+        leaf id    { type uint32; }
+        leaf label { type string; }
+    }
+}

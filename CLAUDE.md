@@ -75,13 +75,25 @@ than per-class `XS/*.xs`, but keeps all the C-level helpers
   `struct ly_ctx *`. `DESTROY` calls `ly_ctx_destroy`.
 * `YANG::XS::Module` — same shape, but the pointer is *borrowed* — the
   context owns the memory. `DESTROY` is a no-op.
-* `YANG::XS::Data` — blessed **hashref** with up to four keys:
-  * `_ptr`   — `IV(struct lyd_node *)`
-  * `_owned` — `1` on the root wrapper (its DESTROY calls `lyd_free_all`);
-               `0` on every view
-  * `_ctx`   — a refcount-bumping ref to the owning `YANG::XS::Context`
-  * `_root`  — *views only* — a refcount-bumping ref to the root wrapper
-               of the tree the view points into. Roots have no `_root`.
+* `YANG::XS::Data` — blessed **hashref** with up to six keys:
+  * `_ptr`        — `IV(struct lyd_node *)`; cleared to undef when the
+                    node is freed by `remove()`.
+  * `_owned`      — `1` on the root wrapper (its DESTROY calls
+                    `lyd_free_all`); `0` on every view.
+  * `_ctx`        — a refcount-bumping ref to the owning `YANG::XS::Context`.
+  * `_root`       — *views only* — a refcount-bumping ref to the root
+                    wrapper of the tree the view points into. Roots have
+                    no `_root`.
+  * `_views`      — *roots only, lazy* — arrayref of weak refs to every
+                    live view of this tree. `remove()` walks it to clear
+                    `_ptr` on every alias inside the freed subtree;
+                    stale slots come back as undef and are skipped.
+  * `_in_session` — *subtree-iter roots only* — refcount-bumping ref to a
+                    `YANG::XS::Data::_InputSession` holding the libyang
+                    `ly_in *` and the parse parameters, so
+                    `next_sibling` can lazily parse the next sibling
+                    subtree from the same input. The session moves to
+                    the new root on each `next_sibling` call.
 
 The hashref form (instead of the scalar-ref form used for contexts and
 modules) is deliberate: Data wrappers need to carry an `_owned` flag and
@@ -189,6 +201,18 @@ wrapper's pointer valid and independent. `diff()` returns a *new* owned
 root with no `_root` — the diff tree is independent of the inputs and
 survives them.
 
+**`remove()` and alias invalidation.** `$node->remove` calls
+`lyd_free_tree` (which both unlinks and frees), but first walks the
+root's `_views` weak-ref registry and clears `_ptr` on every wrapper
+that pointed inside the freed subtree. Subsequent method calls on those
+invalidated wrappers throw `"node has been removed"` via the
+`data_ptr_or_die` helper used by every stateful XS method. The DESTROY
+path uses the lenient `data_ptr` and treats a cleared `_ptr` as a
+no-op, so an invalidated wrapper just decrements its keepalive refs
+when it goes out of scope. `remove()` on a root with top-level
+siblings throws — drop the root wrapper to free the forest, or remove
+a child instead.
+
 ## Known gaps
 
 Everything below is declared in POD and called out as "not yet
@@ -201,18 +225,6 @@ implemented" in code. Picking any of these up is a reasonable next task.
   [`lyd_parse_op`](https://netopeer.liberouter.org/doc/libyang/master/html/parser__data_8h.html#a3f6e5e4f3c2c5b7b3c6c3e5f3c5c5c5c)
   and the `LYD_TYPE_*` operation-kind enum, plus a wrapper that
   remembers the source request on replies.
-* **Lazy subtree iteration with `LYD_PARSE_SUBTREE`.** Currently the
-  flag is accepted and forwarded, but we don't implement
-  `next_sibling`'s lazy-continuation behaviour. Today `next_sibling`
-  only walks the already-parsed in-memory sibling chain; the spec
-  envisages it continuing to parse from the same input source. Needs
-  holding the `ly_in *` on the Data wrapper and calling `lyd_parse_data`
-  with `LYD_PARSE_SUBTREE` on demand.
-* **`$data->remove`.** The spec documents a detach-and-free operation;
-  the Perl stub currently just throws. libyang's `lyd_free_tree`
-  detaches from the parent chain automatically, but the wrapper has to
-  invalidate every alias that points at the detached node first — not
-  hard, just hasn't been done.
 * **Rich `schema_node` wrapper.** `$data->schema_node` currently
   returns a small hashref with `name`, `module_name`, and `nodetype`.
   A proper `YANG::XS::Schema::Node` class (exposing type info,
@@ -222,6 +234,23 @@ implemented" in code. Picking any of these up is a reasonable next task.
   has most scalar accessors but not these list-valued ones. They need
   walking `lys_module->parsed->imports` and `lys_module->compiled->…`
   feature lists.
+
+## Memory checking
+
+`scripts/valgrind-check.sh` runs the test suite (or specific tests) under
+valgrind and only flags real errors — Invalid reads/writes/frees,
+definitely-lost bytes, or test crashes. It filters out the well-known
+Perl interpreter noise (`Perl_Slab_Alloc` possibly-lost, GC
+"Conditional jump on uninitialised value") so a clean run actually
+means clean. Run after any change that touches `XS.xs` or wrapper
+lifetime, especially when adding or modifying view-producing methods,
+DESTROY paths, or anything that calls `lyd_free_*`.
+
+```
+scripts/valgrind-check.sh                     # all tests
+scripts/valgrind-check.sh t/13-remove.t       # specific test(s)
+scripts/valgrind-check.sh -v t/13-remove.t    # also dump full log
+```
 
 ## When writing XS
 

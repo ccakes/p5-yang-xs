@@ -17,14 +17,23 @@
  * memory owned elsewhere and are never freed.
  *
  * For Data nodes the hash keys carry the state instead of magic:
- *   _ptr   -> IV holding the lyd_node* (root or internal node)
- *   _owned -> 1 on the root wrapper, 0 on views
- *   _ctx   -> refcount-bumping ref to YANG::XS::Context, so the ctx
- *             cannot be freed while any data wrapper refers to it
- *   _root  -> (views only) refcount-bumping ref to the owning root
- *             wrapper. Lets Perl's ordinary refcount GC guarantee that
- *             the root's lyd_free_all in DESTROY fires only after the
- *             last view of the tree also drops. Roots have no _root.
+ *   _ptr        -> IV holding the lyd_node* (root or internal node);
+ *                  set to undef once invalidated by remove()
+ *   _owned      -> 1 on the root wrapper, 0 on views
+ *   _ctx        -> refcount-bumping ref to YANG::XS::Context, so the ctx
+ *                  cannot be freed while any data wrapper refers to it
+ *   _root       -> (views only) refcount-bumping ref to the owning root
+ *                  wrapper. Lets Perl's ordinary refcount GC guarantee
+ *                  that the root's lyd_free_all in DESTROY fires only
+ *                  after the last view of the tree also drops. Roots
+ *                  have no _root.
+ *   _views      -> (roots only, lazy) arrayref of weak refs to every
+ *                  live view of this tree. Used by remove() to clear
+ *                  _ptr on aliases pointing into the freed subtree.
+ *   _in_session -> (subtree-iter roots only) refcount-bumping ref to a
+ *                  YANG::XS::Data::_InputSession holding the libyang
+ *                  ly_in handle so next_sibling can lazily parse the
+ *                  next sibling subtree from the same input source.
  */
 
 #define PERL_NO_GET_CONTEXT
@@ -50,10 +59,25 @@
  *   _owned -> IV(1) if we must free the tree in DESTROY
  *   _ctx   -> SV ref to YANG::XS::Context (keeps the C ctx alive)
  */
-#define DATA_KEY_PTR   "_ptr"
-#define DATA_KEY_OWNED "_owned"
-#define DATA_KEY_CTX   "_ctx"
-#define DATA_KEY_ROOT  "_root"
+#define DATA_KEY_PTR        "_ptr"
+#define DATA_KEY_OWNED      "_owned"
+#define DATA_KEY_CTX        "_ctx"
+#define DATA_KEY_ROOT       "_root"
+#define DATA_KEY_VIEWS      "_views"
+#define DATA_KEY_IN_SESSION "_in_session"
+
+/* Per-root input handle kept alive across lazy subtree-mode parses.
+ * Owned by the YANG::XS::Data root wrapper that holds the cursor and
+ * freed in YANG::XS::Data::_InputSession::DESTROY. */
+typedef struct YangXSInputSession {
+    struct ly_in *in;
+    char *buf;            /* heap copy of the input string (memory mode); NULL for filepath */
+    LYD_FORMAT format;
+    uint32_t parse_opts;
+    uint32_t validate_opts;
+    int destroy_in;       /* second arg to ly_in_free */
+    int more_pending;     /* 1 if previous parse returned LY_ENOT */
+} YangXSInputSession;
 
 static struct lyd_node *
 data_ptr(pTHX_ SV *sv) {
@@ -66,6 +90,18 @@ data_ptr(pTHX_ SV *sv) {
     p = hv_fetchs(hv, DATA_KEY_PTR, 0);
     if (!p || !SvOK(*p)) return NULL;
     return INT2PTR(struct lyd_node*, SvIV(*p));
+}
+
+/* Same as data_ptr but throws "node has been removed" instead of returning
+ * NULL. Use from any method that reads or mutates node state — anything
+ * that would otherwise misbehave on a wrapper whose node was freed by
+ * remove(). Construction-time callers (parse, DESTROY) keep using
+ * data_ptr() directly. */
+static struct lyd_node *
+data_ptr_or_die(pTHX_ SV *sv) {
+    struct lyd_node *node = data_ptr(aTHX_ sv);
+    if (!node) croak("YANG::XS::Data: node has been removed");
+    return node;
 }
 
 static struct ly_ctx *
@@ -105,9 +141,32 @@ data_root_sv(pTHX_ SV *sv) {
     return sv;
 }
 
+/* Get-or-create the _views array on a root wrapper. Returns NULL if the
+ * given SV is not a hashref (shouldn't happen for legitimate root SVs).
+ * The array stores weak refs to view HVs; remove() walks it to invalidate
+ * aliases pointing into a freed subtree. Compaction of stale slots
+ * happens lazily in remove(). */
+static AV *
+data_views_av(pTHX_ SV *root_sv) {
+    HV *root_hv;
+    SV **vp;
+    AV *views;
+    if (!SvROK(root_sv) || SvTYPE(SvRV(root_sv)) != SVt_PVHV) return NULL;
+    root_hv = (HV*)SvRV(root_sv);
+    vp = hv_fetchs(root_hv, DATA_KEY_VIEWS, 0);
+    if (vp && SvROK(*vp) && SvTYPE(SvRV(*vp)) == SVt_PVAV) {
+        return (AV*)SvRV(*vp);
+    }
+    views = newAV();
+    (void)hv_stores(root_hv, DATA_KEY_VIEWS, newRV_noinc((SV*)views));
+    return views;
+}
+
 /* Build a Data wrapper. Takes ownership of `node` iff owned != 0.
  * For views (owned == 0), pass the owning root SV in root_sv so the
- * view holds a refcount on it; pass NULL for a freshly-owned root. */
+ * view holds a refcount on it; pass NULL for a freshly-owned root.
+ * Views are weakly registered on the root's _views array so remove()
+ * can invalidate every alias that points into a freed subtree. */
 static SV *
 data_wrap(pTHX_ const char *class, struct lyd_node *node, int owned,
           SV *ctx_sv, SV *root_sv) {
@@ -123,7 +182,59 @@ data_wrap(pTHX_ const char *class, struct lyd_node *node, int owned,
     }
     rv = newRV_noinc((SV*)hv);
     sv_bless(rv, gv_stashpv(class, GV_ADD));
+
+    /* Weak-register every view in the owning root's view registry so
+     * remove() can null out aliases without keeping them alive. */
+    if (!owned && root_sv && SvROK(root_sv)) {
+        AV *views = data_views_av(aTHX_ root_sv);
+        if (views) {
+            SV *weak = newRV_inc((SV*)hv);
+            sv_rvweaken(weak);
+            av_push(views, weak);
+        }
+    }
     return rv;
+}
+
+/* Wrap a YangXSInputSession C struct as a blessed scalar so it gets
+ * freed via Perl's refcount GC. */
+static SV *
+input_session_wrap(pTHX_ struct ly_in *in, char *buf, LYD_FORMAT format,
+                   uint32_t parse_opts, uint32_t validate_opts,
+                   int destroy_in, int more_pending) {
+    YangXSInputSession *sess;
+    SV *rv;
+    Newxz(sess, 1, YangXSInputSession);
+    sess->in            = in;
+    sess->buf           = buf;
+    sess->format        = format;
+    sess->parse_opts    = parse_opts;
+    sess->validate_opts = validate_opts;
+    sess->destroy_in    = destroy_in;
+    sess->more_pending  = more_pending;
+    rv = newSV(0);
+    sv_setref_pv(rv, "YANG::XS::Data::_InputSession", (void*)sess);
+    return rv;
+}
+
+/* Recursively walk a subtree, recording the C address of every node into
+ * an HV (key = decimal pointer string, value = PL_sv_yes). Used by
+ * _remove to invalidate aliases pointing into the freed subtree. */
+static void
+collect_subtree_ptrs(pTHX_ HV *into, const struct lyd_node *node) {
+    char keybuf[32];
+    int klen;
+    const struct lyd_node *kid;
+    if (!node) return;
+    klen = snprintf(keybuf, sizeof keybuf, "%" UVuf, (UV)PTR2IV(node));
+    (void)hv_store(into, keybuf, klen, &PL_sv_yes, 0);
+    if (node->schema &&
+        (node->schema->nodetype &
+         (LYS_CONTAINER | LYS_LIST | LYS_RPC | LYS_ACTION | LYS_NOTIF))) {
+        LY_LIST_FOR(((const struct lyd_node_inner*)node)->child, kid) {
+            collect_subtree_ptrs(aTHX_ into, kid);
+        }
+    }
 }
 
 /* Clear libyang error list on a context. Used at the start of every
@@ -742,10 +853,22 @@ _parse_data(self_sv, ctx, input, format, parse_options, validate_options, is_fil
     struct ly_in *in = NULL;
     struct lyd_node *tree = NULL;
     LY_ERR err;
+    char *buf = NULL;
+    int subtree_mode;
+    SV *root_sv;
   CODE:
     ctx_clear_errors(ctx);
+    subtree_mode = (parse_options & LYD_PARSE_SUBTREE) ? 1 : 0;
+
     if (is_file) {
         err = ly_in_new_filepath(input, 0, &in);
+    } else if (subtree_mode) {
+        /* Need the buffer alive across multiple parses, so we own a heap
+         * copy and free it ourselves in InputSession::DESTROY (avoids
+         * mixing libyang's free() with Perl's allocator). */
+        buf = savepv(input);
+        err = ly_in_new_memory(buf, &in);
+        if (err != LY_SUCCESS) Safefree(buf);
     } else {
         err = ly_in_new_memory(input, &in);
     }
@@ -754,12 +877,42 @@ _parse_data(self_sv, ctx, input, format, parse_options, validate_options, is_fil
     err = lyd_parse_data(ctx, NULL, in, (LYD_FORMAT)format,
                          (uint32_t)parse_options, (uint32_t)validate_options,
                          &tree);
-    ly_in_free(in, 0);
-    if (err != LY_SUCCESS) {
-        if (tree) lyd_free_all(tree);
-        throw_ly_error(aTHX_ ctx, err, "lyd_parse_data failed");
+
+    if (!subtree_mode) {
+        ly_in_free(in, 0);
+        if (err != LY_SUCCESS) {
+            if (tree) lyd_free_all(tree);
+            throw_ly_error(aTHX_ ctx, err, "lyd_parse_data failed");
+        }
+        RETVAL = data_wrap(aTHX_ "YANG::XS::Data", tree, 1, self_sv, NULL);
+    } else {
+        /* LYD_PARSE_SUBTREE: LY_ENOT means "more siblings follow",
+         * LY_SUCCESS means "this was the last subtree". */
+        if (err != LY_SUCCESS && err != LY_ENOT) {
+            if (tree) lyd_free_all(tree);
+            ly_in_free(in, is_file ? 1 : 0);
+            if (buf) Safefree(buf);
+            throw_ly_error(aTHX_ ctx, err, "lyd_parse_data failed");
+        }
+        if (!tree) {
+            /* Empty input — nothing to iterate. */
+            ly_in_free(in, is_file ? 1 : 0);
+            if (buf) Safefree(buf);
+            XSRETURN_UNDEF;
+        }
+        root_sv = data_wrap(aTHX_ "YANG::XS::Data", tree, 1, self_sv, NULL);
+        {
+            SV *sess_rv = input_session_wrap(aTHX_ in, buf,
+                (LYD_FORMAT)format,
+                (uint32_t)parse_options,
+                (uint32_t)validate_options,
+                is_file ? 1 : 0,
+                (err == LY_ENOT) ? 1 : 0);
+            HV *hv = (HV*)SvRV(root_sv);
+            (void)hv_stores(hv, DATA_KEY_IN_SESSION, sess_rv);
+        }
+        RETVAL = root_sv;
     }
-    RETVAL = data_wrap(aTHX_ "YANG::XS::Data", tree, 1, self_sv, NULL);
   OUTPUT:
     RETVAL
 
@@ -893,8 +1046,7 @@ _to_string(self, format, options)
     char *out = NULL;
     LY_ERR err;
   CODE:
-    node = data_ptr(aTHX_ self);
-    if (!node) XSRETURN_UNDEF;
+    node = data_ptr_or_die(aTHX_ self);
     err = lyd_print_mem(&out, node, (LYD_FORMAT)format, (uint32_t)options);
     if (err != LY_SUCCESS) {
         if (out) free(out);
@@ -915,8 +1067,7 @@ _to_file(self, path, format, options)
     struct lyd_node *node;
     LY_ERR err;
   CODE:
-    node = data_ptr(aTHX_ self);
-    if (!node) croak("to_file: data is empty");
+    node = data_ptr_or_die(aTHX_ self);
     err = lyd_print_path(path, node, (LYD_FORMAT)format,
                          (uint32_t)options | LYD_PRINT_WITHSIBLINGS);
     if (err != LY_SUCCESS) {
@@ -929,9 +1080,8 @@ _to_hashref(self)
   PREINIT:
     struct lyd_node *node;
   CODE:
-    node = data_ptr(aTHX_ self);
-    if (!node) { RETVAL = newRV_noinc((SV*)newHV()); }
-    else       { RETVAL = tree_to_perl(aTHX_ node); }
+    node = data_ptr_or_die(aTHX_ self);
+    RETVAL = tree_to_perl(aTHX_ node);
   OUTPUT:
     RETVAL
 
@@ -944,7 +1094,7 @@ _validate(self, validate_options)
     struct ly_ctx *ctx;
     LY_ERR err;
   CODE:
-    node = data_ptr(aTHX_ self);
+    node = data_ptr_or_die(aTHX_ self);
     ctx  = data_ctx(aTHX_ self);
     ctx_clear_errors(ctx);
     err = lyd_validate_all(&node, ctx, (uint32_t)validate_options, NULL);
@@ -961,7 +1111,7 @@ _is_valid(self, validate_options)
     struct ly_ctx *ctx;
     LY_ERR err;
   CODE:
-    node = data_ptr(aTHX_ self);
+    node = data_ptr_or_die(aTHX_ self);
     ctx  = data_ctx(aTHX_ self);
     ctx_clear_errors(ctx);
     err = lyd_validate_all(&node, ctx, (uint32_t)validate_options, NULL);
@@ -976,8 +1126,7 @@ path(self)
     struct lyd_node *node;
     char *p;
   CODE:
-    node = data_ptr(aTHX_ self);
-    if (!node) XSRETURN_UNDEF;
+    node = data_ptr_or_die(aTHX_ self);
     p = lyd_path(node, LYD_PATH_STD, NULL, 0);
     if (!p) XSRETURN_UNDEF;
     RETVAL = newSVpv(p, 0);
@@ -991,8 +1140,8 @@ _schema_name(self)
   PREINIT:
     struct lyd_node *node;
   CODE:
-    node = data_ptr(aTHX_ self);
-    if (!node || !node->schema) XSRETURN_UNDEF;
+    node = data_ptr_or_die(aTHX_ self);
+    if (!node->schema) XSRETURN_UNDEF;
     RETVAL = newSVpv(node->schema->name, 0);
   OUTPUT:
     RETVAL
@@ -1003,8 +1152,8 @@ _schema_module_name(self)
   PREINIT:
     struct lyd_node *node;
   CODE:
-    node = data_ptr(aTHX_ self);
-    if (!node || !node->schema || !node->schema->module) XSRETURN_UNDEF;
+    node = data_ptr_or_die(aTHX_ self);
+    if (!node->schema || !node->schema->module) XSRETURN_UNDEF;
     RETVAL = newSVpv(node->schema->module->name, 0);
   OUTPUT:
     RETVAL
@@ -1015,8 +1164,8 @@ _schema_nodetype(self)
   PREINIT:
     struct lyd_node *node;
   CODE:
-    node = data_ptr(aTHX_ self);
-    if (!node || !node->schema) XSRETURN_UNDEF;
+    node = data_ptr_or_die(aTHX_ self);
+    if (!node->schema) XSRETURN_UNDEF;
     RETVAL = (unsigned int)node->schema->nodetype;
   OUTPUT:
     RETVAL
@@ -1028,8 +1177,8 @@ raw_value(self)
     struct lyd_node *node;
     const char *s;
   CODE:
-    node = data_ptr(aTHX_ self);
-    if (!node || !node->schema ||
+    node = data_ptr_or_die(aTHX_ self);
+    if (!node->schema ||
         !(node->schema->nodetype & (LYS_LEAF | LYS_LEAFLIST))) {
         XSRETURN_UNDEF;
     }
@@ -1044,8 +1193,7 @@ value(self)
   PREINIT:
     struct lyd_node *node;
   CODE:
-    node = data_ptr(aTHX_ self);
-    if (!node) XSRETURN_UNDEF;
+    node = data_ptr_or_die(aTHX_ self);
     RETVAL = term_value_to_sv(aTHX_ node);
   OUTPUT:
     RETVAL
@@ -1058,8 +1206,8 @@ _set_value(self, value_str)
     struct lyd_node *node;
     LY_ERR err;
   CODE:
-    node = data_ptr(aTHX_ self);
-    if (!node || !node->schema ||
+    node = data_ptr_or_die(aTHX_ self);
+    if (!node->schema ||
         !(node->schema->nodetype & (LYS_LEAF | LYS_LEAFLIST))) {
         croak("set_value: not a leaf or leaf-list");
     }
@@ -1075,8 +1223,7 @@ _children(self)
     struct lyd_node *node, *kid;
     SV *ctxsv, *rootsv;
   PPCODE:
-    node = data_ptr(aTHX_ self);
-    if (!node) XSRETURN_EMPTY;
+    node = data_ptr_or_die(aTHX_ self);
     ctxsv  = data_ctx_sv(aTHX_ self);
     rootsv = data_root_sv(aTHX_ self);
     if (node->schema && (node->schema->nodetype & (LYS_CONTAINER | LYS_LIST | LYS_RPC | LYS_ACTION | LYS_NOTIF))) {
@@ -1092,8 +1239,8 @@ _parent(self)
     struct lyd_node *node;
     SV *ctxsv, *rootsv;
   CODE:
-    node = data_ptr(aTHX_ self);
-    if (!node || !node->parent) XSRETURN_UNDEF;
+    node = data_ptr_or_die(aTHX_ self);
+    if (!node->parent) XSRETURN_UNDEF;
     ctxsv  = data_ctx_sv(aTHX_ self);
     rootsv = data_root_sv(aTHX_ self);
     RETVAL = data_wrap(aTHX_ "YANG::XS::Data", (struct lyd_node*)node->parent, 0, ctxsv, rootsv);
@@ -1104,14 +1251,56 @@ SV *
 _next_sibling(self)
     SV *self
   PREINIT:
-    struct lyd_node *node;
+    struct lyd_node *node, *new_tree = NULL;
     SV *ctxsv, *rootsv;
+    HV *hv;
+    SV **sess_p;
+    YangXSInputSession *sess = NULL;
+    struct ly_ctx *ctx;
+    LY_ERR err;
+    SV *new_root;
   CODE:
-    node = data_ptr(aTHX_ self);
-    if (!node || !node->next) XSRETURN_UNDEF;
-    ctxsv  = data_ctx_sv(aTHX_ self);
-    rootsv = data_root_sv(aTHX_ self);
-    RETVAL = data_wrap(aTHX_ "YANG::XS::Data", node->next, 0, ctxsv, rootsv);
+    node = data_ptr_or_die(aTHX_ self);
+    /* Lazy subtree iteration: only the root of a subtree-mode parse
+     * carries an _in_session, and only that root's next_sibling triggers
+     * a fresh parse. Views chain off existing roots and just walk the
+     * already-parsed in-memory chain. */
+    hv = (HV*)SvRV(self);
+    sess_p = hv_fetchs(hv, DATA_KEY_IN_SESSION, 0);
+    if (sess_p && SvROK(*sess_p) && SvIOK(SvRV(*sess_p))) {
+        sess = INT2PTR(YangXSInputSession*, SvIV(SvRV(*sess_p)));
+    }
+    if (sess) {
+        if (!sess->more_pending) XSRETURN_UNDEF;
+        ctx = data_ctx(aTHX_ self);
+        ctx_clear_errors(ctx);
+        err = lyd_parse_data(ctx, NULL, sess->in, sess->format,
+                             sess->parse_opts, sess->validate_opts, &new_tree);
+        if (err != LY_SUCCESS && err != LY_ENOT) {
+            if (new_tree) lyd_free_all(new_tree);
+            throw_ly_error(aTHX_ ctx, err, "lyd_parse_data failed");
+        }
+        sess->more_pending = (err == LY_ENOT) ? 1 : 0;
+        if (!new_tree) XSRETURN_UNDEF;
+        ctxsv = data_ctx_sv(aTHX_ self);
+        new_root = data_wrap(aTHX_ "YANG::XS::Data", new_tree, 1, ctxsv, NULL);
+        /* Move the session ref to the new root so the cursor follows the
+         * iteration. The previous root keeps its parsed tree until it
+         * goes out of scope, but loses the cursor — so each subtree is
+         * iterated exactly once. */
+        {
+            HV *new_hv = (HV*)SvRV(new_root);
+            (void)hv_stores(new_hv, DATA_KEY_IN_SESSION, SvREFCNT_inc(*sess_p));
+            (void)hv_delete(hv, DATA_KEY_IN_SESSION,
+                            (I32)(sizeof(DATA_KEY_IN_SESSION) - 1), G_DISCARD);
+        }
+        RETVAL = new_root;
+    } else {
+        if (!node->next) XSRETURN_UNDEF;
+        ctxsv  = data_ctx_sv(aTHX_ self);
+        rootsv = data_root_sv(aTHX_ self);
+        RETVAL = data_wrap(aTHX_ "YANG::XS::Data", node->next, 0, ctxsv, rootsv);
+    }
   OUTPUT:
     RETVAL
 
@@ -1122,8 +1311,7 @@ _siblings(self)
     struct lyd_node *node, *cur, *first;
     SV *ctxsv, *rootsv;
   PPCODE:
-    node = data_ptr(aTHX_ self);
-    if (!node) XSRETURN_EMPTY;
+    node = data_ptr_or_die(aTHX_ self);
     ctxsv  = data_ctx_sv(aTHX_ self);
     rootsv = data_root_sv(aTHX_ self);
     first = node;
@@ -1151,8 +1339,7 @@ _find_xpath(self, xpath)
     uint32_t i;
     SV *ctxsv, *rootsv;
   PPCODE:
-    node = data_ptr(aTHX_ self);
-    if (!node) XSRETURN_EMPTY;
+    node = data_ptr_or_die(aTHX_ self);
     ctxsv  = data_ctx_sv(aTHX_ self);
     rootsv = data_root_sv(aTHX_ self);
     err = lyd_find_xpath(node, xpath, &set);
@@ -1176,8 +1363,7 @@ _find_path(self, path)
     LY_ERR err;
     SV *ctxsv, *rootsv;
   CODE:
-    node = data_ptr(aTHX_ self);
-    if (!node) XSRETURN_UNDEF;
+    node = data_ptr_or_die(aTHX_ self);
     ctxsv  = data_ctx_sv(aTHX_ self);
     rootsv = data_root_sv(aTHX_ self);
     err = lyd_find_path(node, path, 0, &found);
@@ -1198,10 +1384,10 @@ _merge(self, other)
     LY_ERR err;
     SV *ctxsv;
   CODE:
-    a = data_ptr(aTHX_ self);
-    b = data_ptr(aTHX_ other);
+    a = data_ptr_or_die(aTHX_ self);
+    b = data_ptr_or_die(aTHX_ other);
     ctxsv = data_ctx_sv(aTHX_ self);
-    if (b) {
+    {
         err = lyd_dup_siblings(b, NULL, LYD_DUP_RECURSIVE, &copy);
         if (err != LY_SUCCESS) throw_ly_error(aTHX_ data_ctx(aTHX_ self), err, "lyd_dup_siblings failed");
     }
@@ -1231,8 +1417,8 @@ _diff(self, other)
     LY_ERR err;
     SV *ctxsv;
   CODE:
-    a = data_ptr(aTHX_ self);
-    b = data_ptr(aTHX_ other);
+    a = data_ptr_or_die(aTHX_ self);
+    b = data_ptr_or_die(aTHX_ other);
     ctxsv = data_ctx_sv(aTHX_ self);
     err = lyd_diff_siblings(a, b, 0, &diff);
     if (err != LY_SUCCESS) {
@@ -1243,6 +1429,96 @@ _diff(self, other)
     RETVAL = data_wrap(aTHX_ "YANG::XS::Data", diff, 1, ctxsv, NULL);
   OUTPUT:
     RETVAL
+
+void
+_remove(self)
+    SV *self
+  PREINIT:
+    struct lyd_node *node;
+    HV *self_hv, *root_hv, *freed;
+    SV **owned_p, **views_p, **pp;
+    SV *root_sv;
+    AV *views;
+    SSize_t i, n;
+    int self_is_root;
+  CODE:
+    self_hv = (HV*)SvRV(self);
+    node = data_ptr_or_die(aTHX_ self);
+
+    owned_p = hv_fetchs(self_hv, DATA_KEY_OWNED, 0);
+    self_is_root = (owned_p && SvTRUE(*owned_p)) ? 1 : 0;
+
+    /* Removing the root of a multi-rooted forest would leave the
+     * surviving siblings unowned (no wrapper would free them). Drop the
+     * root wrapper to free the whole forest, or remove a child instead. */
+    if (self_is_root && node->next) {
+        croak("YANG::XS::Data: cannot remove a root wrapper that has top-level siblings; drop the wrapper to free the forest, or remove a child instead");
+    }
+
+    freed = (HV*)sv_2mortal((SV*)newHV());
+    collect_subtree_ptrs(aTHX_ freed, node);
+
+    /* Walk the root's view registry, clearing _ptr on every alias whose
+     * pointer is in the freed set. Stale weak slots come back as undef
+     * and are harmless to leave in the array. */
+    root_sv = self_is_root ? self : data_root_sv(aTHX_ self);
+    if (SvROK(root_sv) && SvTYPE(SvRV(root_sv)) == SVt_PVHV) {
+        root_hv = (HV*)SvRV(root_sv);
+        views_p = hv_fetchs(root_hv, DATA_KEY_VIEWS, 0);
+        if (views_p && SvROK(*views_p) && SvTYPE(SvRV(*views_p)) == SVt_PVAV) {
+            views = (AV*)SvRV(*views_p);
+            n = av_len(views) + 1;
+            for (i = 0; i < n; i++) {
+                SV **slot = av_fetch(views, i, 0);
+                HV *vhv;
+                SV **vpp;
+                struct lyd_node *vnode;
+                char keybuf[32];
+                int klen;
+                if (!slot || !SvOK(*slot) || !SvROK(*slot)) continue;
+                vhv = (HV*)SvRV(*slot);
+                vpp = hv_fetchs(vhv, DATA_KEY_PTR, 0);
+                if (!vpp || !SvOK(*vpp)) continue;
+                vnode = INT2PTR(struct lyd_node*, SvIV(*vpp));
+                klen = snprintf(keybuf, sizeof keybuf, "%" UVuf, (UV)PTR2IV(vnode));
+                if (hv_exists(freed, keybuf, klen)) {
+                    sv_setsv(*vpp, &PL_sv_undef);
+                }
+            }
+        }
+
+        /* The root wrapper itself isn't in _views (only views register),
+         * so check it explicitly: a view that aliases the root's node
+         * (e.g. find_path('/foo') on a single-rooted tree) would invalidate
+         * itself above but leave the root with a dangling _ptr — DESTROY
+         * would then call lyd_free_all on freed memory. */
+        if (!self_is_root) {
+            SV **rpp = hv_fetchs(root_hv, DATA_KEY_PTR, 0);
+            if (rpp && SvOK(*rpp)) {
+                struct lyd_node *rnode = INT2PTR(struct lyd_node*, SvIV(*rpp));
+                char keybuf[32];
+                int klen = snprintf(keybuf, sizeof keybuf,
+                                    "%" UVuf, (UV)PTR2IV(rnode));
+                if (hv_exists(freed, keybuf, klen)) {
+                    SV **rop = hv_fetchs(root_hv, DATA_KEY_OWNED, 0);
+                    sv_setsv(*rpp, &PL_sv_undef);
+                    if (rop) sv_setiv(*rop, 0);
+                }
+            }
+        }
+    }
+
+    /* Disarm self before freeing so DESTROY's lyd_free_all is a no-op
+     * even if invoked from inside lyd_free_tree (it isn't, but the
+     * invariant that an invalidated wrapper never frees is worth
+     * holding unconditionally). */
+    pp = hv_fetchs(self_hv, DATA_KEY_PTR, 0);
+    if (pp) sv_setsv(*pp, &PL_sv_undef);
+    if (owned_p) sv_setiv(*owned_p, 0);
+
+    /* lyd_free_tree both unlinks from the sibling chain and frees the
+     * subtree (per tree_data.h). */
+    lyd_free_tree(node);
 
 void
 DESTROY(self)
@@ -1260,3 +1536,19 @@ DESTROY(self)
         node = INT2PTR(struct lyd_node*, SvIV(*pp));
         if (node) lyd_free_all(node);
     }
+
+# ================================================================== #
+MODULE = YANG::XS    PACKAGE = YANG::XS::Data::_InputSession
+
+void
+DESTROY(self)
+    SV *self
+  PREINIT:
+    YangXSInputSession *sess;
+  CODE:
+    if (!SvROK(self) || !SvIOK(SvRV(self))) return;
+    sess = INT2PTR(YangXSInputSession*, SvIV(SvRV(self)));
+    if (!sess) return;
+    if (sess->in)  ly_in_free(sess->in, sess->destroy_in);
+    if (sess->buf) Safefree(sess->buf);
+    Safefree(sess);
