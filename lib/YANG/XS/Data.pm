@@ -132,7 +132,7 @@ sub schema_node {
 
 sub context {
     my ($self) = @_;
-    return undef unless ref $self && reftype($self) eq 'HASH';
+    return unless ref $self && reftype($self) eq 'HASH';
     return $self->{_ctx};
 }
 

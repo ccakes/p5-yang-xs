@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  perlcritic:
+    name: perlcritic
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Perl::Critic
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libperl-critic-perl
+
+      - name: Run perlcritic
+        run: perlcritic .
+
+  # libyang3 is not packaged on ubuntu-24.04. Re-enable the test and
+  # valgrind jobs once GitHub Actions offers ubuntu-26.04 runners.
+  #
+  # test:
+  #   name: test
+  #   runs-on: ubuntu-latest
+  #   steps:
+  #     - uses: actions/checkout@v6
+  #
+  #     - name: Install build + libyang deps
+  #       run: |
+  #         sudo apt-get update
+  #         sudo apt-get install -y --no-install-recommends \
+  #           build-essential pkg-config \
+  #           libyang3 libyang-dev \
+  #           libtest2-suite-perl libtest-exception-perl \
+  #           libjson-pp-perl libmath-bigint-perl
+  #
+  #     - name: Build
+  #       run: |
+  #         perl Makefile.PL
+  #         make
+  #
+  #     - name: Run test suite
+  #       run: make test
+  #
+  # valgrind:
+  #   name: valgrind
+  #   runs-on: ubuntu-latest
+  #   steps:
+  #     - uses: actions/checkout@v6
+  #
+  #     - name: Install build + libyang + valgrind deps
+  #       run: |
+  #         sudo apt-get update
+  #         sudo apt-get install -y --no-install-recommends \
+  #           build-essential pkg-config valgrind \
+  #           libyang3 libyang-dev \
+  #           libtest2-suite-perl libtest-exception-perl \
+  #           libjson-pp-perl libmath-bigint-perl
+  #
+  #     - name: Run test suite under valgrind
+  #       run: scripts/valgrind-check.sh

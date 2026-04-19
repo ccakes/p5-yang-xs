@@ -22,6 +22,7 @@ require YANG::XS::Data::RPC;
 # _const_<NAME>() stub. We install plain constants into
 # YANG::XS::Constants at require-time.
 {
+    ## no critic
     no strict 'refs';
     my @names = (
         # ctx
