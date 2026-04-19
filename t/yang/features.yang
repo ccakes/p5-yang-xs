@@ -1,0 +1,18 @@
+module features {
+    yang-version 1.1;
+    namespace "urn:example:yang-xs-features";
+    prefix f;
+
+    revision 2026-04-19;
+
+    feature fast;
+    feature slow;
+
+    container root {
+        leaf always { type string; }
+        leaf fast-only {
+            if-feature "fast";
+            type string;
+        }
+    }
+}

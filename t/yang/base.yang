@@ -1,0 +1,11 @@
+module base {
+    yang-version 1.1;
+    namespace "urn:example:yang-xs-base";
+    prefix b;
+
+    revision 2026-04-19;
+
+    container root {
+        leaf title { type string; }
+    }
+}

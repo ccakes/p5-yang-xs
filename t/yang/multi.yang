@@ -1,0 +1,25 @@
+module multi {
+    yang-version 1.1;
+    namespace "urn:example:yang-xs-multi";
+    prefix m;
+
+    revision 2026-04-19 {
+        description "Module with multiple constraints so a single parse can
+                     accumulate more than one validation error.";
+    }
+
+    container c {
+        leaf a {
+            type string { length "1..4"; }
+            mandatory true;
+        }
+        leaf b {
+            type int32 { range "0..10"; }
+            mandatory true;
+        }
+        leaf c {
+            type string { pattern "[a-z]+"; }
+            mandatory true;
+        }
+    }
+}

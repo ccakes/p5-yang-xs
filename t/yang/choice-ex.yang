@@ -1,0 +1,18 @@
+module choice-ex {
+    yang-version 1.1;
+    namespace "urn:example:yang-xs-choice";
+    prefix ch;
+
+    revision 2026-04-19;
+
+    container root {
+        choice shape {
+            case circle {
+                leaf radius { type uint32; }
+            }
+            case square {
+                leaf side { type uint32; }
+            }
+        }
+    }
+}

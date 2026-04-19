@@ -1,0 +1,15 @@
+module defaults {
+    yang-version 1.1;
+    namespace "urn:example:yang-xs-defaults";
+    prefix d;
+
+    revision 2026-04-19;
+
+    container top {
+        leaf mode {
+            type string;
+            default "normal";
+        }
+        leaf msg { type string; }
+    }
+}

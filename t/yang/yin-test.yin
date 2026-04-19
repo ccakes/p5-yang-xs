@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<module name="yin-test"
+        xmlns="urn:ietf:params:xml:ns:yang:yin:1">
+    <yang-version value="1.1"/>
+    <namespace uri="urn:example:yang-xs-yin"/>
+    <prefix value="yt"/>
+    <revision date="2026-04-19"/>
+    <container name="top">
+        <leaf name="msg">
+            <type name="string"/>
+        </leaf>
+    </container>
+</module>
