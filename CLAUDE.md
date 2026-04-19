@@ -75,17 +75,20 @@ than per-class `XS/*.xs`, but keeps all the C-level helpers
   `struct ly_ctx *`. `DESTROY` calls `ly_ctx_destroy`.
 * `YANG::XS::Module` — same shape, but the pointer is *borrowed* — the
   context owns the memory. `DESTROY` is a no-op.
-* `YANG::XS::Data` — blessed **hashref** with three keys:
+* `YANG::XS::Data` — blessed **hashref** with up to four keys:
   * `_ptr`   — `IV(struct lyd_node *)`
-  * `_owned` — `1` iff DESTROY should `lyd_free_all` the tree
+  * `_owned` — `1` on the root wrapper (its DESTROY calls `lyd_free_all`);
+               `0` on every view
   * `_ctx`   — a refcount-bumping ref to the owning `YANG::XS::Context`
+  * `_root`  — *views only* — a refcount-bumping ref to the root wrapper
+               of the tree the view points into. Roots have no `_root`.
 
 The hashref form (instead of the scalar-ref form used for contexts and
 modules) is deliberate: Data wrappers need to carry an `_owned` flag and
-a strong reference to the context so the context can't be freed while
-any live data wrapper refers to it. **Trade-off:** slightly more memory
-per wrapper than a bare `sv_setref_pv`, but far simpler and safer than
-stashing the ctx-keepalive inside magic.
+strong references to both the context and (for views) the root so
+neither can be freed out from under a live view. **Trade-off:** slightly
+more memory per wrapper than a bare `sv_setref_pv`, but far simpler and
+safer than stashing keepalives inside magic.
 
 ### Error handling — `LY_LOSTORE`, not `LY_LOSTORE_LAST`
 On context creation we call `ly_log_options(LY_LOSTORE)` (without
@@ -158,10 +161,33 @@ fully-expanded XS stubs bloat the file. The lookup is only run once per
 constant at module-load time.
 
 ### Destruction ordering
-Each owned `YANG::XS::Data` holds a strong Perl ref to its context via
-`_ctx`. Perl's refcount GC therefore guarantees the context outlives
-any live data tree, so users never have to worry about "free the data
-first." Module handles are borrowed and have no-op `DESTROY`s.
+Lifetime is managed entirely through Perl's ordinary SV refcount GC —
+there's no hand-rolled refcount anywhere:
+
+* **Context outlives data.** Every `YANG::XS::Data` wrapper holds a
+  refcount-bumping ref to its `YANG::XS::Context` via `_ctx`, so the
+  context cannot be freed while any wrapper for its tree is alive.
+* **Root outlives views.** Every *view* (non-owning wrapper produced by
+  `find_path`, `find_xpath`, `children`, `parent`, `next_sibling`,
+  `siblings`) holds a refcount-bumping ref to the owning root wrapper
+  via `_root`. The root's `lyd_free_all` DESTROY therefore only runs
+  after the user's root variable *and* every live view of the tree have
+  dropped — there's no order users need to respect.
+* **Views have a no-op DESTROY.** Only the root frees the tree; views
+  just decrement refcounts on `_ctx` and `_root` when they go out of
+  scope. Adding work to the view DESTROY would risk freeing the tree
+  more than once.
+
+Views chained from other views don't pile up: when a new view is spawned
+from an existing view, `data_root_sv()` returns the *original* root SV
+(not the intermediate view), so every view in the tree refs the root
+directly. Module handles are borrowed and also have no-op `DESTROY`s.
+
+`lyd_merge_siblings` is called with `LYD_MERGE_DESTRUCT` on a duplicate
+of the other tree, so `$self->merge($other)` leaves `$other`'s own
+wrapper's pointer valid and independent. `diff()` returns a *new* owned
+root with no `_root` — the diff tree is independent of the inputs and
+survives them.
 
 ## Known gaps
 
@@ -210,8 +236,3 @@ implemented" in code. Picking any of these up is a reasonable next task.
   full `ENTER/SAVETMPS/PUSHMARK/…/FREETMPS/LEAVE` dance is mandatory.
   See the `term_value_to_sv` block for a copy-pasteable template.
 
-## When changing the public API
-
-The spec at `docs/INITIAL-SPEC.md` is load-bearing. If you need to
-change a documented method signature, update the spec in the same
-commit and note the revision number at the top of that file.

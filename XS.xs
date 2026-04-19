@@ -16,10 +16,15 @@
  * DESTROY. Module handles and non-root data-node views are aliases onto
  * memory owned elsewhere and are never freed.
  *
- * For Data nodes we keep a magical flag (stored in MG_private of attached
- * magic) telling DESTROY whether the pointer is owned. Owned data also keeps
- * a reference to the source context in a shared hashref field so that the
- * context cannot be freed before the data that references it.
+ * For Data nodes the hash keys carry the state instead of magic:
+ *   _ptr   -> IV holding the lyd_node* (root or internal node)
+ *   _owned -> 1 on the root wrapper, 0 on views
+ *   _ctx   -> refcount-bumping ref to YANG::XS::Context, so the ctx
+ *             cannot be freed while any data wrapper refers to it
+ *   _root  -> (views only) refcount-bumping ref to the owning root
+ *             wrapper. Lets Perl's ordinary refcount GC guarantee that
+ *             the root's lyd_free_all in DESTROY fires only after the
+ *             last view of the tree also drops. Roots have no _root.
  */
 
 #define PERL_NO_GET_CONTEXT
@@ -48,6 +53,7 @@
 #define DATA_KEY_PTR   "_ptr"
 #define DATA_KEY_OWNED "_owned"
 #define DATA_KEY_CTX   "_ctx"
+#define DATA_KEY_ROOT  "_root"
 
 static struct lyd_node *
 data_ptr(pTHX_ SV *sv) {
@@ -84,15 +90,36 @@ data_ctx_sv(pTHX_ SV *sv) {
     return *p;
 }
 
-/* Build a Data wrapper. Takes ownership of `node` iff owned != 0. */
+/* Given any Data SV (root or view), return the SV that corresponds to
+ * the *owning root* wrapper: self's _root if self is a view, otherwise
+ * self. Used when spawning a new view so every view points directly at
+ * the root (no chains) and its refcount keeps the root alive. */
 static SV *
-data_wrap(pTHX_ const char *class, struct lyd_node *node, int owned, SV *ctx_sv) {
+data_root_sv(pTHX_ SV *sv) {
+    HV *hv;
+    SV **p;
+    if (!SvROK(sv) || SvTYPE(SvRV(sv)) != SVt_PVHV) return sv;
+    hv = (HV*)SvRV(sv);
+    p = hv_fetchs(hv, DATA_KEY_ROOT, 0);
+    if (p && SvROK(*p)) return *p;
+    return sv;
+}
+
+/* Build a Data wrapper. Takes ownership of `node` iff owned != 0.
+ * For views (owned == 0), pass the owning root SV in root_sv so the
+ * view holds a refcount on it; pass NULL for a freshly-owned root. */
+static SV *
+data_wrap(pTHX_ const char *class, struct lyd_node *node, int owned,
+          SV *ctx_sv, SV *root_sv) {
     HV *hv = newHV();
     SV *rv;
     (void)hv_stores(hv, DATA_KEY_PTR,   newSViv(PTR2IV(node)));
     (void)hv_stores(hv, DATA_KEY_OWNED, newSViv(owned ? 1 : 0));
     if (ctx_sv && SvOK(ctx_sv)) {
         (void)hv_stores(hv, DATA_KEY_CTX, SvREFCNT_inc(ctx_sv));
+    }
+    if (!owned && root_sv && SvROK(root_sv)) {
+        (void)hv_stores(hv, DATA_KEY_ROOT, SvREFCNT_inc(root_sv));
     }
     rv = newRV_noinc((SV*)hv);
     sv_bless(rv, gv_stashpv(class, GV_ADD));
@@ -732,7 +759,7 @@ _parse_data(self_sv, ctx, input, format, parse_options, validate_options, is_fil
         if (tree) lyd_free_all(tree);
         throw_ly_error(aTHX_ ctx, err, "lyd_parse_data failed");
     }
-    RETVAL = data_wrap(aTHX_ "YANG::XS::Data", tree, 1, self_sv);
+    RETVAL = data_wrap(aTHX_ "YANG::XS::Data", tree, 1, self_sv, NULL);
   OUTPUT:
     RETVAL
 
@@ -1046,14 +1073,15 @@ _children(self)
     SV *self
   PREINIT:
     struct lyd_node *node, *kid;
-    SV *ctxsv;
+    SV *ctxsv, *rootsv;
   PPCODE:
     node = data_ptr(aTHX_ self);
     if (!node) XSRETURN_EMPTY;
-    ctxsv = data_ctx_sv(aTHX_ self);
+    ctxsv  = data_ctx_sv(aTHX_ self);
+    rootsv = data_root_sv(aTHX_ self);
     if (node->schema && (node->schema->nodetype & (LYS_CONTAINER | LYS_LIST | LYS_RPC | LYS_ACTION | LYS_NOTIF))) {
         LY_LIST_FOR(((struct lyd_node_inner *)node)->child, kid) {
-            XPUSHs(sv_2mortal(data_wrap(aTHX_ "YANG::XS::Data", kid, 0, ctxsv)));
+            XPUSHs(sv_2mortal(data_wrap(aTHX_ "YANG::XS::Data", kid, 0, ctxsv, rootsv)));
         }
     }
 
@@ -1062,12 +1090,13 @@ _parent(self)
     SV *self
   PREINIT:
     struct lyd_node *node;
-    SV *ctxsv;
+    SV *ctxsv, *rootsv;
   CODE:
     node = data_ptr(aTHX_ self);
     if (!node || !node->parent) XSRETURN_UNDEF;
-    ctxsv = data_ctx_sv(aTHX_ self);
-    RETVAL = data_wrap(aTHX_ "YANG::XS::Data", (struct lyd_node*)node->parent, 0, ctxsv);
+    ctxsv  = data_ctx_sv(aTHX_ self);
+    rootsv = data_root_sv(aTHX_ self);
+    RETVAL = data_wrap(aTHX_ "YANG::XS::Data", (struct lyd_node*)node->parent, 0, ctxsv, rootsv);
   OUTPUT:
     RETVAL
 
@@ -1076,12 +1105,13 @@ _next_sibling(self)
     SV *self
   PREINIT:
     struct lyd_node *node;
-    SV *ctxsv;
+    SV *ctxsv, *rootsv;
   CODE:
     node = data_ptr(aTHX_ self);
     if (!node || !node->next) XSRETURN_UNDEF;
-    ctxsv = data_ctx_sv(aTHX_ self);
-    RETVAL = data_wrap(aTHX_ "YANG::XS::Data", node->next, 0, ctxsv);
+    ctxsv  = data_ctx_sv(aTHX_ self);
+    rootsv = data_root_sv(aTHX_ self);
+    RETVAL = data_wrap(aTHX_ "YANG::XS::Data", node->next, 0, ctxsv, rootsv);
   OUTPUT:
     RETVAL
 
@@ -1090,11 +1120,12 @@ _siblings(self)
     SV *self
   PREINIT:
     struct lyd_node *node, *cur, *first;
-    SV *ctxsv;
+    SV *ctxsv, *rootsv;
   PPCODE:
     node = data_ptr(aTHX_ self);
     if (!node) XSRETURN_EMPTY;
-    ctxsv = data_ctx_sv(aTHX_ self);
+    ctxsv  = data_ctx_sv(aTHX_ self);
+    rootsv = data_root_sv(aTHX_ self);
     first = node;
     while (first->prev && first->prev->next == first) first = first->prev;
     /* walk to the actual first: libyang prev is a circular-ish link; first found when prev->next != first would break. Use parent-child instead when possible. */
@@ -1106,7 +1137,7 @@ _siblings(self)
         while (first->prev && first->prev->next) first = first->prev;
     }
     LY_LIST_FOR(first, cur) {
-        XPUSHs(sv_2mortal(data_wrap(aTHX_ "YANG::XS::Data", cur, 0, ctxsv)));
+        XPUSHs(sv_2mortal(data_wrap(aTHX_ "YANG::XS::Data", cur, 0, ctxsv, rootsv)));
     }
 
 void
@@ -1118,11 +1149,12 @@ _find_xpath(self, xpath)
     struct ly_set *set = NULL;
     LY_ERR err;
     uint32_t i;
-    SV *ctxsv;
+    SV *ctxsv, *rootsv;
   PPCODE:
     node = data_ptr(aTHX_ self);
     if (!node) XSRETURN_EMPTY;
-    ctxsv = data_ctx_sv(aTHX_ self);
+    ctxsv  = data_ctx_sv(aTHX_ self);
+    rootsv = data_root_sv(aTHX_ self);
     err = lyd_find_xpath(node, xpath, &set);
     if (err != LY_SUCCESS || !set) {
         if (set) ly_set_free(set, NULL);
@@ -1130,7 +1162,7 @@ _find_xpath(self, xpath)
     }
     for (i = 0; i < set->count; i++) {
         XPUSHs(sv_2mortal(data_wrap(aTHX_ "YANG::XS::Data",
-                          (struct lyd_node*)set->dnodes[i], 0, ctxsv)));
+                          (struct lyd_node*)set->dnodes[i], 0, ctxsv, rootsv)));
     }
     ly_set_free(set, NULL);
 
@@ -1142,17 +1174,18 @@ _find_path(self, path)
     struct lyd_node *node;
     struct lyd_node *found = NULL;
     LY_ERR err;
-    SV *ctxsv;
+    SV *ctxsv, *rootsv;
   CODE:
     node = data_ptr(aTHX_ self);
     if (!node) XSRETURN_UNDEF;
-    ctxsv = data_ctx_sv(aTHX_ self);
+    ctxsv  = data_ctx_sv(aTHX_ self);
+    rootsv = data_root_sv(aTHX_ self);
     err = lyd_find_path(node, path, 0, &found);
     if (err == LY_ENOTFOUND || !found) XSRETURN_UNDEF;
     if (err != LY_SUCCESS) {
         throw_ly_error(aTHX_ data_ctx(aTHX_ self), err, "lyd_find_path failed");
     }
-    RETVAL = data_wrap(aTHX_ "YANG::XS::Data", found, 0, ctxsv);
+    RETVAL = data_wrap(aTHX_ "YANG::XS::Data", found, 0, ctxsv, rootsv);
   OUTPUT:
     RETVAL
 
@@ -1206,7 +1239,8 @@ _diff(self, other)
         throw_ly_error(aTHX_ data_ctx(aTHX_ self), err, "lyd_diff_siblings failed");
     }
     if (!diff) XSRETURN_UNDEF;
-    RETVAL = data_wrap(aTHX_ "YANG::XS::Data", diff, 1, ctxsv);
+    /* The diff is its own owned root, independent of self's tree. */
+    RETVAL = data_wrap(aTHX_ "YANG::XS::Data", diff, 1, ctxsv, NULL);
   OUTPUT:
     RETVAL
 
