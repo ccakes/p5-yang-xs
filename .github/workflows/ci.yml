@@ -5,19 +5,31 @@ on:
   pull_request:
 
 jobs:
-  perlcritic:
-    name: perlcritic
+  lint:
+    name: lint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
 
-      - name: Install Perl::Critic
+      - name: Install Perl::Critic and perltidy
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libperl-critic-perl
+          sudo apt-get install -y --no-install-recommends libperl-critic-perl perltidy
 
       - name: Run perlcritic
         run: perlcritic .
+
+      - name: Run perltidy --assert-tidy
+        run: |
+          status=0
+          while IFS= read -r -d '' f; do
+            if ! perltidy --assert-tidy -se -st < "$f" > /dev/null; then
+              echo "not tidy: $f" >&2
+              status=1
+            fi
+          done < <(find lib t Makefile.PL -type f \
+            \( -name '*.pm' -o -name '*.pl' -o -name '*.t' -o -name 'Makefile.PL' \) -print0)
+          exit $status
 
   # libyang3 is not packaged on ubuntu-24.04. Re-enable the test and
   # valgrind jobs once GitHub Actions offers ubuntu-26.04 runners.
