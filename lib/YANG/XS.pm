@@ -22,56 +22,59 @@ require YANG::XS::Data::RPC;
 # _const_<NAME>() stub. We install plain constants into
 # YANG::XS::Constants at require-time.
 {
-    ## no critic
-    no strict 'refs';
-    my @names = (
-        # ctx
-        qw(LY_CTX_ALL_IMPLEMENTED LY_CTX_REF_IMPLEMENTED LY_CTX_NO_YANGLIBRARY
-           LY_CTX_DISABLE_SEARCHDIRS LY_CTX_DISABLE_SEARCHDIR_CWD
-           LY_CTX_PREFER_SEARCHDIRS LY_CTX_EXPLICIT_COMPILE
-           LY_CTX_ENABLE_IMP_FEATURES LY_CTX_LEAFREF_EXTENDED
-           LY_CTX_LEAFREF_LINKING LY_CTX_BUILTIN_PLUGINS_ONLY),
-        # parse
-        qw(LYD_PARSE_ONLY LYD_PARSE_STRICT LYD_PARSE_OPAQ LYD_PARSE_NO_STATE
-           LYD_PARSE_ORDERED LYD_PARSE_SUBTREE LYD_PARSE_WHEN_TRUE
-           LYD_PARSE_NO_NEW LYD_PARSE_STORE_ONLY LYD_PARSE_JSON_NULL
-           LYD_PARSE_JSON_STRING_DATATYPES),
-        # validate
-        qw(LYD_VALIDATE_NO_STATE LYD_VALIDATE_PRESENT LYD_VALIDATE_NOT_FINAL
-           LYD_VALIDATE_MULTI_ERROR LYD_VALIDATE_OPERATIONAL
-           LYD_VALIDATE_NO_DEFAULTS),
-        # print
-        qw(LYD_PRINT_WITHSIBLINGS LYD_PRINT_SHRINK LYD_PRINT_KEEPEMPTYCONT
-           LYD_PRINT_WD_EXPLICIT LYD_PRINT_WD_TRIM LYD_PRINT_WD_ALL
-           LYD_PRINT_WD_ALL_TAG LYD_PRINT_WD_IMPL_TAG),
-        # format
-        qw(LYD_XML LYD_JSON LYS_IN_YANG LYS_IN_YIN),
-        # err
-        qw(LY_SUCCESS LY_EMEM LY_ESYS LY_EINVAL LY_EEXIST LY_ENOTFOUND
-           LY_EINT LY_EVALID LY_EDENIED LY_ENOT LY_EOTHER LY_EPLUGIN),
-    );
-    for my $n (@names) {
-        my $val = YANG::XS::_const($n);
-        *{"YANG::XS::Constants::$n"}  = sub () { $val };
-        *{"YANG::XS::$n"}             = sub () { $val };
-    }
+  ## no critic
+  no strict 'refs';
+  my @names = (
+
+    # ctx
+    qw(LY_CTX_ALL_IMPLEMENTED LY_CTX_REF_IMPLEMENTED LY_CTX_NO_YANGLIBRARY
+      LY_CTX_DISABLE_SEARCHDIRS LY_CTX_DISABLE_SEARCHDIR_CWD
+      LY_CTX_PREFER_SEARCHDIRS LY_CTX_EXPLICIT_COMPILE
+      LY_CTX_ENABLE_IMP_FEATURES LY_CTX_LEAFREF_EXTENDED
+      LY_CTX_LEAFREF_LINKING LY_CTX_BUILTIN_PLUGINS_ONLY),
+
+    # parse
+    qw(LYD_PARSE_ONLY LYD_PARSE_STRICT LYD_PARSE_OPAQ LYD_PARSE_NO_STATE
+      LYD_PARSE_ORDERED LYD_PARSE_SUBTREE LYD_PARSE_WHEN_TRUE
+      LYD_PARSE_NO_NEW LYD_PARSE_STORE_ONLY LYD_PARSE_JSON_NULL
+      LYD_PARSE_JSON_STRING_DATATYPES),
+
+    # validate
+    qw(LYD_VALIDATE_NO_STATE LYD_VALIDATE_PRESENT LYD_VALIDATE_NOT_FINAL
+      LYD_VALIDATE_MULTI_ERROR LYD_VALIDATE_OPERATIONAL
+      LYD_VALIDATE_NO_DEFAULTS),
+
+    # print
+    qw(LYD_PRINT_WITHSIBLINGS LYD_PRINT_SHRINK LYD_PRINT_KEEPEMPTYCONT
+      LYD_PRINT_WD_EXPLICIT LYD_PRINT_WD_TRIM LYD_PRINT_WD_ALL
+      LYD_PRINT_WD_ALL_TAG LYD_PRINT_WD_IMPL_TAG),
+
+    # format
+    qw(LYD_XML LYD_JSON LYS_IN_YANG LYS_IN_YIN),
+
+    # err
+    qw(LY_SUCCESS LY_EMEM LY_ESYS LY_EINVAL LY_EEXIST LY_ENOTFOUND
+      LY_EINT LY_EVALID LY_EDENIED LY_ENOT LY_EOTHER LY_EPLUGIN),
+  );
+  for my $n (@names) {
+    my $val = YANG::XS::_const($n);
+    *{"YANG::XS::Constants::$n"} = sub () {$val};
+    *{"YANG::XS::$n"}            = sub () {$val};
+  }
 }
 
 # --- EMPTY export ---
 sub EMPTY () { YANG::XS::Empty->instance }
 
-our @EXPORT_OK = (
-    'EMPTY',
-    @YANG::XS::Constants::EXPORT_OK,
-);
+our @EXPORT_OK   = ('EMPTY', @YANG::XS::Constants::EXPORT_OK,);
 our %EXPORT_TAGS = (
-    all      => [ @EXPORT_OK ],
-    ctx      => $YANG::XS::Constants::EXPORT_TAGS{ctx},
-    parse    => $YANG::XS::Constants::EXPORT_TAGS{parse},
-    validate => $YANG::XS::Constants::EXPORT_TAGS{validate},
-    print    => $YANG::XS::Constants::EXPORT_TAGS{print},
-    format   => $YANG::XS::Constants::EXPORT_TAGS{format},
-    err      => $YANG::XS::Constants::EXPORT_TAGS{err},
+  all      => [@EXPORT_OK],
+  ctx      => $YANG::XS::Constants::EXPORT_TAGS{ctx},
+  parse    => $YANG::XS::Constants::EXPORT_TAGS{parse},
+  validate => $YANG::XS::Constants::EXPORT_TAGS{validate},
+  print    => $YANG::XS::Constants::EXPORT_TAGS{print},
+  format   => $YANG::XS::Constants::EXPORT_TAGS{format},
+  err      => $YANG::XS::Constants::EXPORT_TAGS{err},
 );
 
 1;

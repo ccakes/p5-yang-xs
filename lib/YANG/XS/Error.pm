@@ -5,44 +5,44 @@ use warnings;
 our $VERSION = '0.01';
 
 use overload
-    '""'     => \&as_string,
-    'bool'   => sub { 1 },
-    fallback => 1;
+  '""'     => \&as_string,
+  'bool'   => sub {1},
+  fallback => 1;
 
 sub new {
-    my ($class, %args) = @_;
-    my $self = {
-        code       => $args{code}       // 0,
-        message    => $args{message}    // '(no message)',
-        path       => $args{path},
-        apptag     => $args{apptag},
-        line       => $args{line},
-        validation => $args{validation} // 0,
-        level      => $args{level},
-    };
-    return bless $self, $class;
+  my ($class, %args) = @_;
+  my $self = {
+    code       => $args{code}    // 0,
+    message    => $args{message} // '(no message)',
+    path       => $args{path},
+    apptag     => $args{apptag},
+    line       => $args{line},
+    validation => $args{validation} // 0,
+    level      => $args{level},
+  };
+  return bless $self, $class;
 }
 
-sub code       { $_[0]->{code}       }
-sub message    { $_[0]->{message}    }
-sub path       { $_[0]->{path}       }
-sub apptag     { $_[0]->{apptag}     }
-sub line       { $_[0]->{line}       }
+sub code       { $_[0]->{code} }
+sub message    { $_[0]->{message} }
+sub path       { $_[0]->{path} }
+sub apptag     { $_[0]->{apptag} }
+sub line       { $_[0]->{line} }
 sub validation { $_[0]->{validation} }
-sub level      { $_[0]->{level}      }
+sub level      { $_[0]->{level} }
 
 sub as_string {
-    my ($self) = @_;
-    my $s = $self->{message};
-    $s .= " (path: $self->{path})"   if defined $self->{path} && length $self->{path};
-    $s .= " (line $self->{line})"    if defined $self->{line} && $self->{line};
-    $s .= " [app-tag: $self->{apptag}]" if defined $self->{apptag} && length $self->{apptag};
-    return $s . "\n";
+  my ($self) = @_;
+  my $s = $self->{message};
+  $s .= " (path: $self->{path})"      if defined $self->{path}   && length $self->{path};
+  $s .= " (line $self->{line})"       if defined $self->{line}   && $self->{line};
+  $s .= " [app-tag: $self->{apptag}]" if defined $self->{apptag} && length $self->{apptag};
+  return $s . "\n";
 }
 
 sub throw {
-    my ($class, %args) = @_;
-    die $class->new(%args);
+  my ($class, %args) = @_;
+  die $class->new(%args);
 }
 
 1;

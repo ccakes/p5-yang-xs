@@ -16,15 +16,15 @@ require YANG::XS::Data;
 # parser throw a clear "not yet implemented" error.
 
 sub from_xml {
-    my ($class, $ctx, $xml, %opts) = @_;
-    my $op = delete $opts{operation} // 'rpc';
-    _unimpl_op($op, 'XML');
+  my ($class, $ctx, $xml, %opts) = @_;
+  my $op = delete $opts{operation} // 'rpc';
+  _unimpl_op($op, 'XML');
 }
 
 sub from_json {
-    my ($class, $ctx, $json, %opts) = @_;
-    my $op = delete $opts{operation} // 'rpc';
-    _unimpl_op($op, 'JSON');
+  my ($class, $ctx, $json, %opts) = @_;
+  my $op = delete $opts{operation} // 'rpc';
+  _unimpl_op($op, 'JSON');
 }
 
 sub operation_name   { _unimpl('operation_name') }
@@ -34,20 +34,19 @@ sub is_reply         { _unimpl('is_reply') }
 sub build_reply      { _unimpl('build_reply') }
 
 sub _unimpl_op {
-    my ($op, $fmt) = @_;
-    die YANG::XS::Error->new(
-        code    => YANG::XS::LY_EINVAL(),
-        message => "YANG::XS::Data::RPC $fmt '$op' parsing is not yet implemented "
-                 . "(lyd_parse_op bindings pending)",
-    );
+  my ($op, $fmt) = @_;
+  die YANG::XS::Error->new(
+    code    => YANG::XS::LY_EINVAL(),
+    message => "YANG::XS::Data::RPC $fmt '$op' parsing is not yet implemented " . "(lyd_parse_op bindings pending)",
+  );
 }
 
 sub _unimpl {
-    my ($name) = @_;
-    die YANG::XS::Error->new(
-        code    => YANG::XS::LY_EINVAL(),
-        message => "YANG::XS::Data::RPC::$name is not yet implemented",
-    );
+  my ($name) = @_;
+  die YANG::XS::Error->new(
+    code    => YANG::XS::LY_EINVAL(),
+    message => "YANG::XS::Data::RPC::$name is not yet implemented",
+  );
 }
 
 1;

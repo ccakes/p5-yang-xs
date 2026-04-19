@@ -1,13 +1,13 @@
 use strict;
 use warnings;
 use Test2::V0;
-use FindBin qw($Bin);
+use FindBin  qw($Bin);
 use YANG::XS qw(:all);
 use JSON::PP ();
 
 my $ctx = YANG::XS::Context->new(
-    search_paths => ["$Bin/yang"],
-    options      => LY_CTX_NO_YANGLIBRARY,
+  search_paths => ["$Bin/yang"],
+  options      => LY_CTX_NO_YANGLIBRARY,
 );
 $ctx->load_module('types');
 
@@ -48,12 +48,12 @@ isa_ok $data, ['YANG::XS::Data'];
 my $h = $data->to_hashref->{'types:c'};
 
 # ---- integer families ----
-is $h->{i8},  -128,         "int8 coerced to IV";
-is $h->{i16}, 30000,        "int16 coerced to IV";
-is $h->{i32}, -2000000000,  "int32 coerced to IV";
-is $h->{u8},  255,          "uint8 coerced to UV";
-is $h->{u16}, 65535,        "uint16 coerced to UV";
-is $h->{u32}, 4000000000,   "uint32 coerced to UV";
+is $h->{i8},  -128,        "int8 coerced to IV";
+is $h->{i16},  30000,      "int16 coerced to IV";
+is $h->{i32}, -2000000000, "int32 coerced to IV";
+is $h->{u8},   255,        "uint8 coerced to UV";
+is $h->{u16},  65535,      "uint16 coerced to UV";
+is $h->{u32},  4000000000, "uint32 coerced to UV";
 
 # Native numeric (not a blessed object)
 ok !ref $h->{i32}, "int32 is a plain scalar";
@@ -62,7 +62,7 @@ ok !ref $h->{u32}, "uint32 is a plain scalar";
 # ---- 64-bit integers via Math::BigInt ----
 isa_ok $h->{i64}, ['Math::BigInt'], "int64 coerced to Math::BigInt";
 isa_ok $h->{u64}, ['Math::BigInt'], "uint64 coerced to Math::BigInt";
-is "$h->{i64}", "9223372036854775000", "int64 value round-trips";
+is "$h->{i64}", "9223372036854775000",  "int64 value round-trips";
 is "$h->{u64}", "18446744073709551000", "uint64 value round-trips";
 
 # ---- decimal64 via Math::BigFloat ----
@@ -85,8 +85,8 @@ like $h->{id}, qr/car/, "identityref contains 'car'";
 is $h->{bin}, 'aGVsbG8=', "binary held as base64 canonical";
 
 # ---- bits ----
-is ref $h->{bitfield}, 'ARRAY', "bits coerced to arrayref";
-is [ sort @{ $h->{bitfield} } ], [qw(four one)], "bits arrayref has the expected names";
+is ref $h->{bitfield},         'ARRAY',        "bits coerced to arrayref";
+is [ sort @{$h->{bitfield}} ], [qw(four one)], "bits arrayref has the expected names";
 
 # ---- leafref / instance-identifier / union ----
 ok defined $h->{lref}, "leafref coerced to scalar";
@@ -105,19 +105,19 @@ ok !ref $h->{u},    "union currently returned as plain string (spec §6.2 mismat
 # raw_value is the canonical libyang string; for several of these it
 # differs from the coerced Perl form.
 for my $case (
-    [i8   => '-128'],
-    [u32  => '4000000000'],
-    [i64  => '9223372036854775000'],
-    [dec  => '3.1416'],
-    [b    => 'true'],
-    [en   => 'green'],
-    [s    => 'hello'],
-    [bin  => 'aGVsbG8='],
+  [ i8  => '-128' ],
+  [ u32 => '4000000000' ],
+  [ i64 => '9223372036854775000' ],
+  [ dec => '3.1416' ],
+  [ b   => 'true' ],
+  [ en  => 'green' ],
+  [ s   => 'hello' ],
+  [ bin => 'aGVsbG8=' ],
 ) {
-    my ($leaf, $expected) = @$case;
-    my $n = $data->find_path("/types:c/$leaf");
-    ok defined $n, "find_path resolves $leaf";
-    is $n->raw_value, $expected, "raw_value for $leaf";
+  my ($leaf, $expected) = @$case;
+  my $n = $data->find_path("/types:c/$leaf");
+  ok defined $n, "find_path resolves $leaf";
+  is $n->raw_value, $expected, "raw_value for $leaf";
 }
 
 # empty's canonical is the empty string
@@ -126,7 +126,6 @@ is $e_node->raw_value, '', "empty raw_value is ''";
 
 # bits canonical is the space-separated form in definition order
 my $bits_node = $data->find_path('/types:c/bitfield');
-like $bits_node->raw_value, qr/^(one|two|four)(\s+(one|two|four))*$/,
-    "bits raw_value is space-separated canonical";
+like $bits_node->raw_value, qr/^(one|two|four)(\s+(one|two|four))*$/, "bits raw_value is space-separated canonical";
 
 done_testing;

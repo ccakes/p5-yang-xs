@@ -4,97 +4,95 @@ use warnings;
 
 our $VERSION = '0.01';
 
-require YANG::XS;   # XS symbols
+require YANG::XS;    # XS symbols
 
 sub new {
-    my ($class, %args) = @_;
+  my ($class, %args) = @_;
 
-    my $first_dir;
-    my @paths = @{ $args{search_paths} // [] };
-    $first_dir = shift @paths if @paths;
+  my $first_dir;
+  my @paths = @{$args{search_paths} // []};
+  $first_dir = shift @paths if @paths;
 
-    my $options = $args{options} // 0;
+  my $options = $args{options} // 0;
 
-    my $self = YANG::XS::Context::_new($class, $first_dir, $options);
+  my $self = YANG::XS::Context::_new($class, $first_dir, $options);
 
-    $self->add_search_path($_) for @paths;
+  $self->add_search_path($_) for @paths;
 
-    return $self;
+  return $self;
 }
 
 sub load_module {
-    my ($self, $name, $revision, $features) = @_;
-    return YANG::XS::Context::_load_module($self, $name, $revision, $features);
+  my ($self, $name, $revision, $features) = @_;
+  return YANG::XS::Context::_load_module($self, $name, $revision, $features);
 }
 
 sub parse_module_string {
-    my ($self, $source, %opts) = @_;
-    my $format = $opts{format} // 'yang';
-    return YANG::XS::Context::_parse_module_string($self, $source, $format);
+  my ($self, $source, %opts) = @_;
+  my $format = $opts{format} // 'yang';
+  return YANG::XS::Context::_parse_module_string($self, $source, $format);
 }
 
 sub parse_module_file {
-    my ($self, $path, %opts) = @_;
-    my $format = $opts{format} // ($path =~ /\.yin$/i ? 'yin' : 'yang');
-    return YANG::XS::Context::_parse_module_file($self, $path, $format);
+  my ($self, $path, %opts) = @_;
+  my $format = $opts{format} // ($path =~ /\.yin$/i ? 'yin' : 'yang');
+  return YANG::XS::Context::_parse_module_file($self, $path, $format);
 }
 
 sub get_module {
-    my ($self, $name, $revision) = @_;
-    return YANG::XS::Context::_get_module($self, $name, $revision);
+  my ($self, $name, $revision) = @_;
+  return YANG::XS::Context::_get_module($self, $name, $revision);
 }
 
-sub modules      { YANG::XS::Context::_modules($_[0]) }
-sub last_errors  { YANG::XS::Context::_last_errors($_[0]) }
+sub modules     { YANG::XS::Context::_modules($_[0]) }
+sub last_errors { YANG::XS::Context::_last_errors($_[0]) }
 
-sub search_paths     { YANG::XS::Context::_search_paths($_[0]) }
-sub add_search_path  { YANG::XS::Context::_add_search_path($_[0], $_[1]) }
+sub search_paths       { YANG::XS::Context::_search_paths($_[0]) }
+sub add_search_path    { YANG::XS::Context::_add_search_path($_[0], $_[1]) }
 sub clear_search_paths { YANG::XS::Context::_clear_search_paths($_[0]) }
 
 sub set_search_paths {
-    my ($self, $paths) = @_;
-    $self->clear_search_paths;
-    $self->add_search_path($_) for @$paths;
-    return;
+  my ($self, $paths) = @_;
+  $self->clear_search_paths;
+  $self->add_search_path($_) for @$paths;
+  return;
 }
 
 # ---------------- check_* convenience methods ----------------
 
 sub _format_bool {
-    my ($self, $format, $input, %opts) = @_;
-    my $pflags = $opts{parse_options}    // 0;
-    my $vflags = $opts{validate_options} // 0;
-    my $is_file = $opts{_is_file} ? 1 : 0;
-    return YANG::XS::Context::_check_data(
-        $self, $self, $input, $format, $pflags, $vflags, $is_file,
-    );
+  my ($self, $format, $input, %opts) = @_;
+  my $pflags  = $opts{parse_options}    // 0;
+  my $vflags  = $opts{validate_options} // 0;
+  my $is_file = $opts{_is_file} ? 1 : 0;
+  return YANG::XS::Context::_check_data($self, $self, $input, $format, $pflags, $vflags, $is_file,);
 }
 
 sub check_xml {
-    my ($self, $xml, %opts) = @_;
-    return $self->_format_bool(YANG::XS::LYD_XML(),  $xml, %opts);
+  my ($self, $xml, %opts) = @_;
+  return $self->_format_bool(YANG::XS::LYD_XML(), $xml, %opts);
 }
 
 sub check_json {
-    my ($self, $json, %opts) = @_;
-    return $self->_format_bool(YANG::XS::LYD_JSON(), $json, %opts);
+  my ($self, $json, %opts) = @_;
+  return $self->_format_bool(YANG::XS::LYD_JSON(), $json, %opts);
 }
 
 sub check_xml_file {
-    my ($self, $path, %opts) = @_;
-    return $self->_format_bool(YANG::XS::LYD_XML(),  $path, %opts, _is_file => 1);
+  my ($self, $path, %opts) = @_;
+  return $self->_format_bool(YANG::XS::LYD_XML(), $path, %opts, _is_file => 1);
 }
 
 sub check_json_file {
-    my ($self, $path, %opts) = @_;
-    return $self->_format_bool(YANG::XS::LYD_JSON(), $path, %opts, _is_file => 1);
+  my ($self, $path, %opts) = @_;
+  return $self->_format_bool(YANG::XS::LYD_JSON(), $path, %opts, _is_file => 1);
 }
 
 sub check_hashref {
-    my ($self, $hashref, %opts) = @_;
-    require YANG::XS::Data;
-    my $json = YANG::XS::Data::_hashref_to_json($hashref);
-    return $self->check_json($json, %opts);
+  my ($self, $hashref, %opts) = @_;
+  require YANG::XS::Data;
+  my $json = YANG::XS::Data::_hashref_to_json($hashref);
+  return $self->check_json($json, %opts);
 }
 
 1;

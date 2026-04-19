@@ -1,12 +1,12 @@
 use strict;
 use warnings;
 use Test2::V0;
-use FindBin qw($Bin);
+use FindBin  qw($Bin);
 use YANG::XS qw(:all);
 
 my $ctx = YANG::XS::Context->new(
-    search_paths => ["$Bin/yang"],
-    options      => LY_CTX_NO_YANGLIBRARY,
+  search_paths => ["$Bin/yang"],
+  options      => LY_CTX_NO_YANGLIBRARY,
 );
 $ctx->load_module('example');
 
@@ -28,7 +28,7 @@ is scalar(@items), 2, "find_xpath finds both list entries";
 # find_path
 my $name = $data->find_path('/example:top/name');
 isa_ok $name, ['YANG::XS::Data'];
-is $name->value, 'original', "find_path resolves and value reads";
+is $name->value,     'original', "find_path resolves and value reads";
 is $name->raw_value, 'original', "raw_value matches";
 
 # set_value

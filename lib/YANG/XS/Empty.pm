@@ -7,12 +7,12 @@ our $VERSION = '0.01';
 my $INSTANCE;
 
 sub instance {
-    my $class = shift // __PACKAGE__;
-    $INSTANCE ||= bless \(my $dummy = 1), $class;
-    return $INSTANCE;
+  my $class = shift // __PACKAGE__;
+  $INSTANCE ||= bless \(my $dummy = 1), $class;
+  return $INSTANCE;
 }
 
-sub is_empty { 1 }
+sub is_empty {1}
 
 1;
 

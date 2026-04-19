@@ -1,12 +1,12 @@
 use strict;
 use warnings;
 use Test2::V0;
-use FindBin qw($Bin);
+use FindBin  qw($Bin);
 use YANG::XS qw(:all);
 
 my $ctx = YANG::XS::Context->new(
-    search_paths => ["$Bin/yang"],
-    options      => LY_CTX_NO_YANGLIBRARY,
+  search_paths => ["$Bin/yang"],
+  options      => LY_CTX_NO_YANGLIBRARY,
 );
 $ctx->load_module('example');
 
@@ -28,7 +28,7 @@ like "$errs[0]", qr/./, "stringifies to something";
 my $err;
 eval { YANG::XS::Data->from_xml($ctx, $bad_xml) } or do { $err = $@ };
 isa_ok $err, ['YANG::XS::Error'], "constructor throws YANG::XS::Error on invalid data";
-ok defined $err->message, "error has a message";
+ok defined $err->message,    "error has a message";
 ok $err->code != LY_SUCCESS, "error code non-zero";
 
 # After a successful op, last_errors should be empty.

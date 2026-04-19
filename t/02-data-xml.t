@@ -1,12 +1,12 @@
 use strict;
 use warnings;
 use Test2::V0;
-use FindBin qw($Bin);
+use FindBin  qw($Bin);
 use YANG::XS qw(:all);
 
 my $ctx = YANG::XS::Context->new(
-    search_paths => ["$Bin/yang"],
-    options      => LY_CTX_NO_YANGLIBRARY,
+  search_paths => ["$Bin/yang"],
+  options      => LY_CTX_NO_YANGLIBRARY,
 );
 $ctx->load_module('example');
 
@@ -29,11 +29,11 @@ my $data = YANG::XS::Data->from_xml($ctx, $xml);
 isa_ok $data, ['YANG::XS::Data'];
 
 my $serialised = $data->to_xml(pretty => 1);
-like $serialised, qr{<name>hello</name>},  "xml round-trip contains leaf";
-like $serialised, qr{<count>42</count>},   "count leaf";
+like $serialised, qr{<name>hello</name>}, "xml round-trip contains leaf";
+like $serialised, qr{<count>42</count>},  "count leaf";
 
 my $json = $data->to_json(pretty => 1);
-like $json, qr{"example:top"},             "json has top-level module-qualified key";
-like $json, qr{"name":\s*"hello"},         "json has name";
+like $json, qr{"example:top"},     "json has top-level module-qualified key";
+like $json, qr{"name":\s*"hello"}, "json has name";
 
 done_testing;

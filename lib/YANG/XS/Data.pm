@@ -7,108 +7,108 @@ our $VERSION = '0.01';
 require YANG::XS;
 
 use Scalar::Util qw(blessed reftype);
-use JSON::PP ();
+use JSON::PP     ();
 
 # ---------------- Constructors ----------------
 
 sub _parse {
-    my ($class, $ctx, $input, $format, $is_file, %opts) = @_;
-    my $pflags = $opts{parse_options}    // 0;
-    my $vflags = $opts{validate_options} // 0;
-    if (exists $opts{validate} && !$opts{validate}) {
-        $pflags |= YANG::XS::LYD_PARSE_ONLY();
-    }
-    my $data = YANG::XS::Context::_parse_data(
-        $ctx, $ctx, $input, $format, $pflags, $vflags, $is_file ? 1 : 0,
-    );
-    bless $data, $class;
-    return $data;
+  my ($class, $ctx, $input, $format, $is_file, %opts) = @_;
+  my $pflags = $opts{parse_options}    // 0;
+  my $vflags = $opts{validate_options} // 0;
+  if (exists $opts{validate} && !$opts{validate}) {
+    $pflags |= YANG::XS::LYD_PARSE_ONLY();
+  }
+  my $data = YANG::XS::Context::_parse_data($ctx, $ctx, $input, $format, $pflags, $vflags, $is_file ? 1 : 0,);
+  bless $data, $class;
+  return $data;
 }
 
-sub from_xml       { my ($c,$ctx,$xml, %o) = @_; $c->_parse($ctx,$xml, YANG::XS::LYD_XML(),  0, %o) }
-sub from_json      { my ($c,$ctx,$js,  %o) = @_; $c->_parse($ctx,$js,  YANG::XS::LYD_JSON(), 0, %o) }
-sub from_xml_file  { my ($c,$ctx,$p,   %o) = @_; $c->_parse($ctx,$p,   YANG::XS::LYD_XML(),  1, %o) }
-sub from_json_file { my ($c,$ctx,$p,   %o) = @_; $c->_parse($ctx,$p,   YANG::XS::LYD_JSON(), 1, %o) }
+sub from_xml       { my ($c, $ctx, $xml, %o) = @_; $c->_parse($ctx, $xml, YANG::XS::LYD_XML(),  0, %o) }
+sub from_json      { my ($c, $ctx, $js,  %o) = @_; $c->_parse($ctx, $js,  YANG::XS::LYD_JSON(), 0, %o) }
+sub from_xml_file  { my ($c, $ctx, $p,   %o) = @_; $c->_parse($ctx, $p,   YANG::XS::LYD_XML(),  1, %o) }
+sub from_json_file { my ($c, $ctx, $p,   %o) = @_; $c->_parse($ctx, $p,   YANG::XS::LYD_JSON(), 1, %o) }
 
 sub from_hashref {
-    my ($class, $ctx, $perl, %opts) = @_;
-    my $json = _hashref_to_json($perl);
-    return $class->from_json($ctx, $json, %opts);
+  my ($class, $ctx, $perl, %opts) = @_;
+  my $json = _hashref_to_json($perl);
+  return $class->from_json($ctx, $json, %opts);
 }
 
 # ---------------- Serialisation ----------------
 
 sub _print_opts {
-    my (%opts) = @_;
-    my $bits = $opts{print_options} // 0;
-    $bits |= YANG::XS::LYD_PRINT_SHRINK() if $opts{shrink};
-    if (defined $opts{with_defaults}) {
-        my %map = (
-            explicit    => YANG::XS::LYD_PRINT_WD_EXPLICIT(),
-            trim        => YANG::XS::LYD_PRINT_WD_TRIM(),
-            all         => YANG::XS::LYD_PRINT_WD_ALL(),
-            'all-tagged'  => YANG::XS::LYD_PRINT_WD_ALL_TAG(),
-            'impl-tagged' => YANG::XS::LYD_PRINT_WD_IMPL_TAG(),
-        );
-        my $wd = $map{ $opts{with_defaults} };
-        defined $wd or die YANG::XS::Error->new(
-            code    => YANG::XS::LY_EINVAL(),
-            message => "unknown with_defaults mode '$opts{with_defaults}'",
-        );
-        $bits |= $wd;
-    }
-    $bits |= YANG::XS::LYD_PRINT_WITHSIBLINGS();
-    # Pretty is the libyang default; shrink is the only knob — nothing to set.
-    return $bits;
-}
+  my (%opts) = @_;
+  my $bits = $opts{print_options} // 0;
+  $bits |= YANG::XS::LYD_PRINT_SHRINK() if $opts{shrink};
+  if (defined $opts{with_defaults}) {
+    my %map = (
+      explicit      => YANG::XS::LYD_PRINT_WD_EXPLICIT(),
+      trim          => YANG::XS::LYD_PRINT_WD_TRIM(),
+      all           => YANG::XS::LYD_PRINT_WD_ALL(),
+      'all-tagged'  => YANG::XS::LYD_PRINT_WD_ALL_TAG(),
+      'impl-tagged' => YANG::XS::LYD_PRINT_WD_IMPL_TAG(),
+    );
+    my $wd = $map{$opts{with_defaults}};
+    defined $wd or die YANG::XS::Error->new(
+      code    => YANG::XS::LY_EINVAL(),
+      message => "unknown with_defaults mode '$opts{with_defaults}'",
+    );
+    $bits |= $wd;
+  }
+  $bits |= YANG::XS::LYD_PRINT_WITHSIBLINGS();
+
+  # Pretty is the libyang default; shrink is the only knob — nothing to set.
+  return $bits;
+} ## end sub _print_opts
 
 sub to_xml {
-    my ($self, %opts) = @_;
-    $opts{shrink} = 1 if !$opts{pretty} && !exists $opts{shrink} && !$opts{pretty};
-    # Pretty is the default in libyang (no flag); shrink suppresses formatting.
-    $opts{shrink} = 1 unless $opts{pretty} || $opts{shrink};
-    my $bits = _print_opts(%opts);
-    return YANG::XS::Data::_to_string($self, YANG::XS::LYD_XML(), $bits);
+  my ($self, %opts) = @_;
+  $opts{shrink} = 1 if !$opts{pretty} && !exists $opts{shrink} && !$opts{pretty};
+
+  # Pretty is the default in libyang (no flag); shrink suppresses formatting.
+  $opts{shrink} = 1 unless $opts{pretty} || $opts{shrink};
+  my $bits = _print_opts(%opts);
+  return YANG::XS::Data::_to_string($self, YANG::XS::LYD_XML(), $bits);
 }
 
 sub to_json {
-    my ($self, %opts) = @_;
-    $opts{shrink} = 1 unless $opts{pretty} || $opts{shrink};
-    my $bits = _print_opts(%opts);
-    return YANG::XS::Data::_to_string($self, YANG::XS::LYD_JSON(), $bits);
+  my ($self, %opts) = @_;
+  $opts{shrink} = 1 unless $opts{pretty} || $opts{shrink};
+  my $bits = _print_opts(%opts);
+  return YANG::XS::Data::_to_string($self, YANG::XS::LYD_JSON(), $bits);
 }
 
 sub to_xml_file {
-    my ($self, $path, %opts) = @_;
-    $opts{shrink} = 1 unless $opts{pretty} || $opts{shrink};
-    my $bits = _print_opts(%opts);
-    YANG::XS::Data::_to_file($self, $path, YANG::XS::LYD_XML(), $bits);
+  my ($self, $path, %opts) = @_;
+  $opts{shrink} = 1 unless $opts{pretty} || $opts{shrink};
+  my $bits = _print_opts(%opts);
+  YANG::XS::Data::_to_file($self, $path, YANG::XS::LYD_XML(), $bits);
 }
 
 sub to_json_file {
-    my ($self, $path, %opts) = @_;
-    $opts{shrink} = 1 unless $opts{pretty} || $opts{shrink};
-    my $bits = _print_opts(%opts);
-    YANG::XS::Data::_to_file($self, $path, YANG::XS::LYD_JSON(), $bits);
+  my ($self, $path, %opts) = @_;
+  $opts{shrink} = 1 unless $opts{pretty} || $opts{shrink};
+  my $bits = _print_opts(%opts);
+  YANG::XS::Data::_to_file($self, $path, YANG::XS::LYD_JSON(), $bits);
 }
 
 sub to_hashref {
-    my ($self) = @_;
-    return YANG::XS::Data::_to_hashref($self);
+  my ($self) = @_;
+  return YANG::XS::Data::_to_hashref($self);
 }
 
 # ---------------- Validation ----------------
 
 sub validate {
-    my ($self, %opts) = @_;
-    my $vflags = $opts{validate_options} // 0;
-    YANG::XS::Data::_validate($self, $vflags);
+  my ($self, %opts) = @_;
+  my $vflags = $opts{validate_options} // 0;
+  YANG::XS::Data::_validate($self, $vflags);
 }
 
 sub is_valid {
-    my ($self, %opts) = @_;
-    my $vflags = $opts{validate_options} // 0;
-    return YANG::XS::Data::_is_valid($self, $vflags);
+  my ($self, %opts) = @_;
+  my $vflags = $opts{validate_options} // 0;
+  return YANG::XS::Data::_is_valid($self, $vflags);
 }
 
 # ---------------- Tree walk ----------------
@@ -118,40 +118,40 @@ sub parent       { YANG::XS::Data::_parent($_[0]) }
 sub siblings     { YANG::XS::Data::_siblings($_[0]) }
 sub next_sibling { YANG::XS::Data::_next_sibling($_[0]) }
 
-sub find_xpath { my ($self,$xp) = @_; YANG::XS::Data::_find_xpath($self, $xp) }
-sub find_path  { my ($self,$p)  = @_; YANG::XS::Data::_find_path($self, $p) }
+sub find_xpath { my ($self, $xp) = @_; YANG::XS::Data::_find_xpath($self, $xp) }
+sub find_path  { my ($self, $p)  = @_; YANG::XS::Data::_find_path($self, $p) }
 
 sub schema_node {
-    my ($self) = @_;
-    return {
-        name        => YANG::XS::Data::_schema_name($self),
-        module_name => YANG::XS::Data::_schema_module_name($self),
-        nodetype    => YANG::XS::Data::_schema_nodetype($self),
-    };
+  my ($self) = @_;
+  return {
+    name        => YANG::XS::Data::_schema_name($self),
+    module_name => YANG::XS::Data::_schema_module_name($self),
+    nodetype    => YANG::XS::Data::_schema_nodetype($self),
+  };
 }
 
 sub context {
-    my ($self) = @_;
-    return unless ref $self && reftype($self) eq 'HASH';
-    return $self->{_ctx};
+  my ($self) = @_;
+  return unless ref $self && reftype($self) eq 'HASH';
+  return $self->{_ctx};
 }
 
 sub set_value {
-    my ($self, $value) = @_;
-    my $str = _perl_value_to_canonical($value);
-    YANG::XS::Data::_set_value($self, $str);
-    return $self;
+  my ($self, $value) = @_;
+  my $str = _perl_value_to_canonical($value);
+  YANG::XS::Data::_set_value($self, $str);
+  return $self;
 }
 
 sub merge {
-    my ($self, $other) = @_;
-    YANG::XS::Data::_merge($self, $other);
-    return $self;
+  my ($self, $other) = @_;
+  YANG::XS::Data::_merge($self, $other);
+  return $self;
 }
 
 sub diff {
-    my ($self, $other) = @_;
-    return YANG::XS::Data::_diff($self, $other);
+  my ($self, $other) = @_;
+  return YANG::XS::Data::_diff($self, $other);
 }
 
 sub remove { YANG::XS::Data::_remove($_[0]); return }
@@ -161,52 +161,51 @@ sub remove { YANG::XS::Data::_remove($_[0]); return }
 # Coerce an arbitrary Perl scalar to the canonical YANG string form libyang
 # expects when setting a leaf value via lyd_change_term.
 sub _perl_value_to_canonical {
-    my ($v) = @_;
-    return '' unless defined $v;
-    if (my $b = blessed $v) {
-        return 'true'  if JSON::PP::is_bool($v) && $v;
-        return 'false' if JSON::PP::is_bool($v);
-        return ''      if $b eq 'YANG::XS::Empty';
-        # Math::BigInt / Math::BigFloat stringify to their canonical form.
-        return "$v";
-    }
+  my ($v) = @_;
+  return '' unless defined $v;
+  if (my $b = blessed $v) {
+    return 'true'  if JSON::PP::is_bool($v) && $v;
+    return 'false' if JSON::PP::is_bool($v);
+    return ''      if $b eq 'YANG::XS::Empty';
+
+    # Math::BigInt / Math::BigFloat stringify to their canonical form.
     return "$v";
+  }
+  return "$v";
 }
 
 # Recursively walk a Perl data structure, replacing YANG::XS::Empty
 # singletons with [undef] (RFC 7951 JSON encoding of empty leaves), and
 # returning a structure that JSON::PP can encode losslessly.
 sub _prep_for_json {
-    my ($v) = @_;
-    return $v unless defined $v;
-    if (my $b = blessed $v) {
-        return [undef] if $b eq 'YANG::XS::Empty';
-        return $v      if JSON::PP::is_bool($v);
-        # RFC 7951 encodes int64/uint64/decimal64 as JSON strings (to avoid
-        # precision loss crossing JSON's IEEE-754 boundary). Stringify
-        # Math::BigInt / Math::BigFloat so they come out as quoted JSON
-        # strings — libyang's JSON parser accepts that form for 64-bit and
-        # decimal types.
-        return "$v"    if $b->isa('Math::BigInt') || $b->isa('Math::BigFloat');
-        return "$v";
-    }
-    if (ref $v eq 'HASH') {
-        return { map { $_ => _prep_for_json($v->{$_}) } keys %$v };
-    }
-    if (ref $v eq 'ARRAY') {
-        return [ map { _prep_for_json($_) } @$v ];
-    }
-    return $v;
-}
+  my ($v) = @_;
+  return $v unless defined $v;
+  if (my $b = blessed $v) {
+    return [undef] if $b eq 'YANG::XS::Empty';
+    return $v      if JSON::PP::is_bool($v);
+
+    # RFC 7951 encodes int64/uint64/decimal64 as JSON strings (to avoid
+    # precision loss crossing JSON's IEEE-754 boundary). Stringify
+    # Math::BigInt / Math::BigFloat so they come out as quoted JSON
+    # strings — libyang's JSON parser accepts that form for 64-bit and
+    # decimal types.
+    return "$v" if $b->isa('Math::BigInt') || $b->isa('Math::BigFloat');
+    return "$v";
+  }
+  if (ref $v eq 'HASH') {
+    return {map { $_ => _prep_for_json($v->{$_}) } keys %$v};
+  }
+  if (ref $v eq 'ARRAY') {
+    return [ map { _prep_for_json($_) } @$v ];
+  }
+  return $v;
+} ## end sub _prep_for_json
 
 sub _hashref_to_json {
-    my ($hashref) = @_;
-    my $prepared = _prep_for_json($hashref);
-    my $json = JSON::PP->new
-        ->utf8(0)
-        ->canonical(1)
-        ->allow_nonref(1);
-    return $json->encode($prepared);
+  my ($hashref) = @_;
+  my $prepared  = _prep_for_json($hashref);
+  my $json      = JSON::PP->new->utf8(0)->canonical(1)->allow_nonref(1);
+  return $json->encode($prepared);
 }
 
 1;
