@@ -11,6 +11,7 @@ and file issues if the behaviour surprises you.
 ## Installation
 
 ```sh
+# NOTE: Not on CPAN yet
 cpanm YANG::XS
 ```
 
